@@ -139,6 +139,17 @@ run does. The e2e suite also enforces serial runs itself, as
 `tests/unit/test_e2e_suite_runs_serially.py` checks: `tests/e2e/conftest.py` resolves `-n auto`
 to no workers, so even a command that passes `-n auto` runs it serially.
 
+Each job gives an option's value in the option's own word, `--option=value`, wherever a word of
+its own would name a path outside its worktree, as `tests/unit/test_offline_lane_contracts.py`
+checks. pytest chooses its rootdir and ini file from the words it reads as paths before
+`tests/e2e/conftest.py` or a plugin registers its options, so it reads the value of such an
+option, given as a word of its own, as a path. Once that path is an existing directory outside
+the worktree, the rootdir moves to the common ancestor of the two: for the lane's
+`_offline-deep` worktree and a path in the main checkout, the main checkout. The run then reads
+the main checkout's `pyproject.toml`, and every node id starts `.worktrees/_offline-deep/`,
+which no reproduce command finds. It happened: once the e2e job's first red pass created
+`data/e2e-traces` (2026-12-04), the interpreter-matrix lane went red (task 1819).
+
 - **`interpreter-matrix`.** The verify suite on each Python minor `requires-python` admits,
   except the `.python-version` pin. Its probe asks PyPI, whose files a case's locked sync
   downloads whenever `uv.lock` changes.
@@ -175,7 +186,7 @@ to no workers, so even a command that passes `-n auto` runs it serially.
   job declares no outage probe, since its suite needs no live service. The lane contract probes
   collect only the suite step (`tests/_lane_collection.py::collect_lane_job`), so no verify runs
   the install, and `tests/unit/test_e2e_lane.py` checks that the job keeps it.
-  The suite step passes `--tracing retain-on-failure`, and its `--failure-trace-root` names a
+  The suite step passes `--tracing retain-on-failure`, and its `--failure-trace-root=<dir>` names a
   directory under the main checkout's git-ignored `data/`, `data/e2e-traces`, so each pytest
   session keeps the Playwright trace of each failed test in a directory of its own,
   `<root>/<UTC start>Z-<pid>/<test slug>/trace.zip`, and a page load's timeout shows where its
