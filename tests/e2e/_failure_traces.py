@@ -3,7 +3,9 @@
 
 A session given TRACE_ROOT_OPTION keeps them in session_trace_directory, one
 directory per test, as pytest-playwright's `--tracing retain-on-failure` writes
-them; trace_header is the header line naming the session's directory, which
+them; trace_root_argument is the one pytest argument giving a session its trace
+root, its value in the option's own word, which trace_roots_named_in reads back;
+trace_header is the header line naming the session's directory, which
 session_directories_named_in reads back, and trace_section is the report section
 naming a failed test's directory. tests/e2e/conftest.py applies them,
 tests/unit/test_e2e_failure_traces.py pins that plumbing, and
@@ -16,9 +18,21 @@ from pathlib import Path
 
 TRACE_ROOT_OPTION = "--failure-trace-root"
 
+_TRACE_ROOT_PREFIX = f"{TRACE_ROOT_OPTION}="
+
 _HEADER = "Playwright traces of failed tests: "
 
 _SHOW_TRACE = "uv run --locked --extra dev --extra web --extra e2e playwright show-trace"
+
+
+def trace_root_argument(root: Path) -> str:
+    """Return the one pytest argument that gives a session *root* as its trace root, the value in the option's own word."""
+    return f"{_TRACE_ROOT_PREFIX}{root}"
+
+
+def trace_roots_named_in(arguments: Iterable[str]) -> list[Path]:
+    """Return the root each trace_root_argument word among *arguments* names, in order."""
+    return [Path(word.removeprefix(_TRACE_ROOT_PREFIX)) for word in arguments if word.startswith(_TRACE_ROOT_PREFIX)]
 
 
 def session_trace_directory(root: Path, started_at: datetime, pid: int) -> Path:
