@@ -43,9 +43,10 @@ from tests._uv_env import SharedUvEnvironments
 class LaneContract(Enum):
     """A contract a LANE_JOBS row may list for its job.
 
-    Every job also keeps three contracts no row lists: the lane runs exactly one
-    enabled job of its name, the job runs its suite serially, and no node id the
-    job collects holds whitespace.
+    Every job also keeps four contracts no row lists: the lane runs exactly one
+    enabled job of its name, the job runs its suite serially, no node id the
+    job collects holds whitespace, and no word it passes pytest names a path
+    outside its worktree.
     A job whose suite lies directly under tests/ keeps another, which its
     suite's path states: a default collection of tests/ with addopts cleared
     never reaches the suite.
@@ -236,6 +237,28 @@ def test_the_job_runs_its_suite_serially(job: LaneJob, project_root: Path) -> No
         "each a verify over every core; and each e2e worker starts its own live server and Chromium, whose pages, on a "
         "loaded host, starve one another past their Page.goto and expect waits "
         "(docs/orchestrator-config.md §8); pass `-n 0` right after `pytest`"
+    )
+
+
+@pytest.mark.parametrize("job", LANE_JOBS, ids=lambda job: job.name)
+def test_no_word_the_job_passes_pytest_names_a_path_outside_its_worktree(job: LaneJob, project_root: Path) -> None:
+    """No word the job's suite step passes pytest that is not an option names a path outside the worktree it runs in."""
+    suite = lane_job_steps(project_root, job.name).suite
+    outside = [
+        word
+        for word in pytest_arguments(suite)
+        if not word.startswith("-") and not (suite.directory / word).resolve().is_relative_to(project_root.resolve())
+    ]
+
+    assert not outside, (
+        f"the {job.name!r} lane job {suite.command!r} passes pytest the words {outside}, which name paths outside "
+        "its worktree. pytest chooses its rootdir, and with it the ini file it reads and the path every node id "
+        "starts from, before any plugin or conftest registers its options, and it reads each word that is not an "
+        "option as a path, so the value of such an option given as a word of its own counts too. Once that path "
+        "exists, the rootdir becomes the common ancestor of it and the worktree: for the lane's _offline-deep "
+        "worktree and an absolute path in the main checkout, the main checkout, whose pyproject.toml the run then "
+        "reads, and every node id gets a '.worktrees/_offline-deep/' prefix no reproduce command finds; give each "
+        "option's value in the option's own word, `--option=value` (docs/orchestrator-config.md §8)"
     )
 
 
