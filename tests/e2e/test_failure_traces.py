@@ -19,6 +19,7 @@ from tests._e2e_serial_budget import SERIAL_BUDGET_SECS_PER_TEST
 from tests._orchestrator_config import lane_job_steps, pytest_arguments
 from tests.e2e._failure_traces import (
     TRACE_ROOT_OPTION,
+    names_a_trace_root,
     session_directories_named_in,
     trace_root_argument,
     trace_roots_named_in,
@@ -66,7 +67,7 @@ def _suite_step_arguments(project_root: Path, trace_root: Path) -> list[str]:
         f"given as {TRACE_ROOT_OPTION}=<dir>"
     )
     arguments[arguments.index(_SUITE)] = "e2e"
-    return [trace_root_argument(trace_root) if trace_roots_named_in([word]) else word for word in arguments]
+    return [trace_root_argument(trace_root) if names_a_trace_root(word) else word for word in arguments]
 
 
 def test_through_the_lane_suite_steps_options_a_failing_test_leaves_exactly_one_trace_and_a_passing_one_none(
