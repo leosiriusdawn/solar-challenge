@@ -19,7 +19,7 @@ from tests._coreutils_timeout import timeout_secs
 from tests._e2e_serial_budget import SERIAL_BUDGET_SECS_PER_TEST
 from tests._orchestrator_config import OrchestratorCommand, configured_project_root, lane_job_steps, pytest_arguments
 from tests._uv_env import uv_run_options
-from tests.e2e._failure_traces import TRACE_ROOT_OPTION
+from tests.e2e._failure_traces import TRACE_ROOT_OPTION, trace_roots_named_in
 
 _E2E_JOB = "e2e"
 
@@ -133,11 +133,16 @@ def test_the_e2e_suite_step_keeps_its_traces_under_the_main_checkouts_data_direc
     arguments = pytest_arguments(suite)
     data_directory = configured_project_root(project_root) / "data"
 
-    assert arguments.count(TRACE_ROOT_OPTION) == 1 and arguments[-1] != TRACE_ROOT_OPTION, (
-        f"the suite step of the {suite.label}, {suite.command!r}, does not pass {TRACE_ROOT_OPTION} once, with a "
-        "directory, so its failed tests' traces land where nothing keeps them"
+    roots = trace_roots_named_in(arguments)
+    assert len(roots) == 1 and TRACE_ROOT_OPTION not in arguments, (
+        f"the suite step of the {suite.label}, {suite.command!r}, does not pass its trace root once, in the one word "
+        f"{TRACE_ROOT_OPTION}=<dir> that tests/e2e/_failure_traces.py's trace_root_argument spells, so its failed "
+        "tests' traces land where nothing keeps them, or the root, given as a word of its own, is read as a path "
+        "when pytest chooses its rootdir, as "
+        "tests/unit/test_offline_lane_contracts.py::test_no_word_the_job_passes_pytest_names_a_path_outside_its_worktree "
+        "says"
     )
-    trace_root = Path(arguments[arguments.index(TRACE_ROOT_OPTION) + 1])
+    [trace_root] = roots
     lane_records = data_directory / "orchestrator" / "offline-lane"
     assert (
         trace_root.is_absolute()

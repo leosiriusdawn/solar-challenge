@@ -12,6 +12,7 @@ SLOW_TESTS_NO_LANE_JOB_RUNS lists it with the live service it needs.
 """
 
 import os
+import posixpath
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,9 +44,10 @@ from tests._uv_env import SharedUvEnvironments
 class LaneContract(Enum):
     """A contract a LANE_JOBS row may list for its job.
 
-    Every job also keeps three contracts no row lists: the lane runs exactly one
-    enabled job of its name, the job runs its suite serially, and no node id the
-    job collects holds whitespace.
+    Every job also keeps four contracts no row lists: the lane runs exactly one
+    enabled job of its name, the job runs its suite serially, no node id the
+    job collects holds whitespace, and no word it passes pytest names a path
+    outside its worktree.
     A job whose suite lies directly under tests/ keeps another, which its
     suite's path states: a default collection of tests/ with addopts cleared
     never reaches the suite.
@@ -191,6 +193,18 @@ def _service_of_each_listed_node_id() -> dict[str, LiveService]:
     return {node_id: services[0] for node_id, services in services_of.items()}
 
 
+def _leaves_the_worktree(word: str, directory_in_worktree: PurePosixPath) -> bool:
+    """Whether *word*, read as a path from *directory_in_worktree*, names a path outside the worktree, whichever checkout holds it.
+
+    It reads the words alone, never the file system: an absolute path names a
+    place fixed whatever worktree the lane runs the job in, and a relative one
+    leaves the worktree when, normalised from *directory_in_worktree*, it climbs
+    past the worktree's root.
+    """
+    path = PurePosixPath(word)
+    return path.is_absolute() or PurePosixPath(posixpath.normpath(directory_in_worktree / path)).parts[:1] == ("..",)
+
+
 def test_offline_lane_starts_and_skips_the_seams_this_repo_lacks(project_root: Path) -> None:
     """The offline lane must start, and skip the seams this repo lacks."""
     git = git_config(project_root)
@@ -236,6 +250,29 @@ def test_the_job_runs_its_suite_serially(job: LaneJob, project_root: Path) -> No
         "each a verify over every core; and each e2e worker starts its own live server and Chromium, whose pages, on a "
         "loaded host, starve one another past their Page.goto and expect waits "
         "(docs/orchestrator-config.md §8); pass `-n 0` right after `pytest`"
+    )
+
+
+@pytest.mark.parametrize("job", LANE_JOBS, ids=lambda job: job.name)
+def test_no_word_the_job_passes_pytest_names_a_path_outside_its_worktree(job: LaneJob, project_root: Path) -> None:
+    """No word the job's suite step passes pytest that is not an option names a path outside the worktree it runs in, judged from the words alone, so from whichever checkout runs this test."""
+    suite = lane_job_steps(project_root, job.name).suite
+    directory_in_worktree = PurePosixPath(suite.directory.relative_to(project_root))
+    outside = [
+        word
+        for word in pytest_arguments(suite)
+        if not word.startswith("-") and _leaves_the_worktree(word, directory_in_worktree)
+    ]
+
+    assert not outside, (
+        f"the {job.name!r} lane job {suite.command!r} passes pytest the words {outside}, each an absolute path or "
+        "one climbing out of its worktree, so a path outside the worktree the lane runs it in. pytest chooses its rootdir, and with it the ini file it reads and the path every node id "
+        "starts from, before any plugin or conftest registers its options, and it reads each word that is not an "
+        "option as a path, so the value of such an option given as a word of its own counts too. Once that path "
+        "exists, the rootdir becomes the common ancestor of it and the worktree: for the lane's _offline-deep "
+        "worktree and an absolute path in the main checkout, the main checkout, whose pyproject.toml the run then "
+        "reads, and every node id gets a '.worktrees/_offline-deep/' prefix no reproduce command finds; give each "
+        "option's value in the option's own word, `--option=value` (docs/orchestrator-config.md §8)"
     )
 
 

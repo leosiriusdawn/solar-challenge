@@ -56,7 +56,7 @@ uv run --locked --extra dev --extra web --extra e2e pytest -n 0 tests/e2e -m 'no
 # section names, under the main checkout's data/e2e-traces; open it with
 # `uv run --locked --extra dev --extra web --extra e2e playwright show-trace <file>`.
 # A local run keeps them too given
-# `--tracing retain-on-failure --failure-trace-root <a dir under /tmp>`
+# `--tracing retain-on-failure --failure-trace-root=<a dir under /tmp>`
 
 # PVGIS contract tests: what the offline lane's pvgis job runs after every merge;
 # they check PVGIS's live response, so they need network access, and the per-task

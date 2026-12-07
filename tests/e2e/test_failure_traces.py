@@ -17,7 +17,13 @@ import pytest
 
 from tests._e2e_serial_budget import SERIAL_BUDGET_SECS_PER_TEST
 from tests._orchestrator_config import lane_job_steps, pytest_arguments
-from tests.e2e._failure_traces import TRACE_ROOT_OPTION, session_directories_named_in
+from tests.e2e._failure_traces import (
+    TRACE_ROOT_OPTION,
+    names_a_trace_root,
+    session_directories_named_in,
+    trace_root_argument,
+    trace_roots_named_in,
+)
 
 _SUITE = "tests/e2e"
 
@@ -56,12 +62,12 @@ def _suite_step_arguments(project_root: Path, trace_root: Path) -> list[str]:
     """Return the e2e suite step's pytest arguments, run on the pytester session's e2e/ and keeping its traces under *trace_root*."""
     suite = lane_job_steps(project_root, "e2e").suite
     arguments = list(pytest_arguments(suite))
-    assert _SUITE in arguments and TRACE_ROOT_OPTION in arguments, (
-        f"the suite step of the {suite.label}, {suite.command!r}, does not name both {_SUITE} and {TRACE_ROOT_OPTION}"
+    assert _SUITE in arguments and len(trace_roots_named_in(arguments)) == 1, (
+        f"the suite step of the {suite.label}, {suite.command!r}, does not name both {_SUITE} and one trace root, "
+        f"given as {TRACE_ROOT_OPTION}=<dir>"
     )
     arguments[arguments.index(_SUITE)] = "e2e"
-    arguments[arguments.index(TRACE_ROOT_OPTION) + 1] = str(trace_root)
-    return arguments
+    return [trace_root_argument(trace_root) if names_a_trace_root(word) else word for word in arguments]
 
 
 def test_through_the_lane_suite_steps_options_a_failing_test_leaves_exactly_one_trace_and_a_passing_one_none(
