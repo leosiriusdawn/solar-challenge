@@ -193,28 +193,37 @@ def test_the_verify_env_caps_the_workers_n_auto_starts(project_root: Path) -> No
 
 
 def test_dist_loadgroup_runs_the_tests_of_an_xdist_group_on_one_worker(pytester: pytest.Pytester) -> None:
-    """Under `--dist loadgroup`, the tests that share an xdist_group run on one worker."""
+    """Under `--dist loadgroup`, the tests that share an xdist_group run on one worker, while the run's ungrouped tests use both workers."""
     pytester.makepyfile(
         """
         from pathlib import Path
 
         import pytest
 
-        pytestmark = pytest.mark.xdist_group("shared")
+
+        @pytest.mark.xdist_group("shared")
+        @pytest.mark.parametrize("case", range(4))
+        def test_grouped_records_its_worker(case, worker_id):
+            (Path(__file__).parent / f"worker-of-grouped-case-{case}").write_text(worker_id)
 
 
         @pytest.mark.parametrize("case", range(4))
-        def test_records_its_worker(case, worker_id):
-            (Path(__file__).parent / f"worker-of-case-{case}").write_text(worker_id)
+        def test_ungrouped_records_its_worker(case, worker_id):
+            (Path(__file__).parent / f"worker-of-ungrouped-case-{case}").write_text(worker_id)
         """
     )
 
     result = pytester.runpytest_subprocess("-n", "2", "--dist", "loadgroup", "-p", "no:cacheprovider")
 
-    result.assert_outcomes(passed=4)
-    workers = sorted({path.read_text() for path in pytester.path.glob("worker-of-case-*")})
-    assert len(workers) == 1, (
-        f"the four tests of one xdist_group ran on {workers}, not on one worker: the locked pytest-xdist spreads an "
-        "xdist_group under --dist loadgroup, so a test that relies on its group runs beside tests it expects to run "
-        "alone"
+    result.assert_outcomes(passed=8)
+    run_workers = sorted({path.read_text() for path in pytester.path.glob("worker-of-*")})
+    assert run_workers == ["gw0", "gw1"], (
+        f"the run's eight tests ran on {run_workers}, not on both of `-n 2`'s workers gw0 and gw1, so the four "
+        "grouped tests sharing one worker would not show that their xdist_group kept them together"
+    )
+    grouped_workers = sorted({path.read_text() for path in pytester.path.glob("worker-of-grouped-case-*")})
+    assert len(grouped_workers) == 1, (
+        f"the four tests of one xdist_group ran on {grouped_workers}, not on one worker: the locked pytest-xdist "
+        "spreads an xdist_group under --dist loadgroup, so a test that relies on its group runs beside tests it "
+        "expects to run alone"
     )
