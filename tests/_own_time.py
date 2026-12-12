@@ -191,26 +191,40 @@ class _MemberRecord:
 
 @dataclass(frozen=True)
 class _GroupMeter:
-    """The readings of one wait: a record of every member it has seen, by thread id, and its latest *reading*."""
+    """The readings of one wait: a record of each member *present* at its latest *reading*, by thread id, and what the
+    members that have left since the wait began spent in it.
 
-    records: Mapping[int, _MemberRecord]
+    *departed_on_cpu* and *departed_run_delay* are what the members that have left
+    spent on a CPU, and were credited as run delay, by the last reading that found
+    each. A member that has left spends nothing more, so its times are added to them
+    once, when a reading first finds it gone, and a poll's work grows only with the
+    members present, however many short-lived processes the group has started.
+    """
+
+    present: Mapping[int, _MemberRecord]
+    departed_on_cpu: float
+    departed_run_delay: float
     reading: Reading
 
     @classmethod
     def starting_from(cls, members: Mapping[int, MemberSnapshot]) -> _GroupMeter:
         """The meter when the wait takes *members* as their baselines, before any time has passed."""
-        records = {tid: _MemberRecord(snapshot, snapshot, read_at=0.0, uncredited=0.0) for tid, snapshot in members.items()}
-        return cls(records, Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0, own=0.0))
+        present = {tid: _MemberRecord(snapshot, snapshot, read_at=0.0, uncredited=0.0) for tid, snapshot in members.items()}
+        reading = Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0, own=0.0)
+        return cls(present, departed_on_cpu=0.0, departed_run_delay=0.0, reading=reading)
 
     def after_reading(self, members: Mapping[int, MemberSnapshot], *, elapsed: float) -> _GroupMeter:
         """This meter once the wait has read *members*, *elapsed* seconds in.
 
-        A member absent from *members* keeps its record, so the run delay it was
-        credited still counts, but it has no uncredited time.
+        A member present at the latest reading but absent from *members* has left:
+        the run delay it was credited still counts, but it has no uncredited time, and
+        a later member with its thread id is a newborn.
         """
         present = {tid: self._record_of(tid).after(snapshot, elapsed) for tid, snapshot in members.items()}
-        records = {**self.records, **present}
-        run_delay = sum(record.run_delay for record in records.values())
+        left = [record for tid, record in self.present.items() if tid not in present]
+        departed_on_cpu = self.departed_on_cpu + sum(record.on_cpu for record in left)
+        departed_run_delay = self.departed_run_delay + sum(record.run_delay for record in left)
+        run_delay = departed_run_delay + sum(record.run_delay for record in present.values())
         uncredited = sum(record.uncredited for record in present.values())
         previous = self.reading
         own_in_poll = _own_time_in_poll(
@@ -219,17 +233,17 @@ class _GroupMeter:
         )
         reading = Reading(
             elapsed=elapsed,
-            on_cpu=sum(record.on_cpu for record in records.values()),
+            on_cpu=departed_on_cpu + sum(record.on_cpu for record in present.values()),
             run_delay=run_delay,
             uncredited=uncredited,
             own=previous.own + own_in_poll,
         )
-        return _GroupMeter(records, reading)
+        return _GroupMeter(present, departed_on_cpu, departed_run_delay, reading)
 
     def _record_of(self, tid: int) -> _MemberRecord:
-        """The record of the member *tid*; for one not seen before, born since the wait's latest reading, a newborn's."""
+        """The record of the member *tid*; for one absent from the latest reading, born since it, a newborn's."""
         newborn = _MemberRecord(_AT_BIRTH, _AT_BIRTH, read_at=self.reading.elapsed, uncredited=0.0)
-        return self.records.get(tid, newborn)
+        return self.present.get(tid, newborn)
 
 
 def _own_time_in_poll(*, lasted: float, queued: float) -> float:
