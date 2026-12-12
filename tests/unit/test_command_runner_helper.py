@@ -14,8 +14,7 @@ import shlex
 import signal
 import subprocess
 import sys
-import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +30,7 @@ from tests._command_runner import (
     run_command,
 )
 from tests._orchestrator_config import OrchestratorCommand, lane_command, verify_command
+from tests._process_liveness import not_gone_within
 from tests._throwaway_lane_project import PROBE_JOB, throwaway_lane_project
 from tests._verify_suite import run_verify_suite
 
@@ -65,6 +65,38 @@ part.write_text(str(os.getpid()))
 part.rename(pid_file)
 time.sleep(lifetime_secs)
 released_file.touch()
+"""
+
+_QUEUED_TIMEOUT_SECS = 0.5
+
+_QUEUED_COMPETITORS = 2
+
+_QUEUED_BURN_SECS = 0.4
+
+_QUEUED_SCRIPT = """\
+import os
+import signal
+import sys
+import time
+
+cpu, competitors, burn_secs = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+os.sched_setaffinity(0, {cpu})
+competitor_pids = []
+for _ in range(competitors):
+    pid = os.fork()
+    if pid == 0:
+        while True:
+            pass
+    competitor_pids.append(pid)
+burn_started = time.process_time()
+while time.process_time() - burn_started < burn_secs:
+    pass
+print("OUT-" + "SO-FAR", flush=True)
+print("ERR-" + "SO-FAR", file=sys.stderr, flush=True)
+for pid in competitor_pids:
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+time.sleep(30)
 """
 
 _PYTEST_PROBE_MODULE = """\
@@ -201,25 +233,6 @@ def _timed_out_once_the_holder_left_the_session(command: str, directory: Path, p
     pytest.fail(f"the holder never left the probe's session in hangs of {_HANG_TIMEOUTS_SECS} s")
 
 
-def _process_exists(pid: int) -> bool:
-    """Return whether a process *pid* exists, a zombie included."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def _not_gone_within(pids: Iterable[int], seconds: float) -> list[int]:
-    """Return those of *pids* whose process is not gone, ended and reaped, within *seconds* of this call."""
-    deadline = time.monotonic() + seconds
-    existing = [pid for pid in pids if _process_exists(pid)]
-    while existing and time.monotonic() < deadline:
-        time.sleep(0.01)
-        existing = [pid for pid in existing if _process_exists(pid)]
-    return existing
-
-
 def _run_failing_pytest(directory: Path) -> subprocess.CompletedProcess[str]:
     """Run pytest on _PYTEST_PROBE_MODULE, written to test_probe.py in *directory*, and return how it ended.
 
@@ -354,6 +367,49 @@ def test_a_command_still_running_at_its_timeout_fails_naming_it_its_directory_it
     assert "ERR-SO-FAR" in message
 
 
+def test_a_command_the_host_keeps_queued_for_a_cpu_past_its_timeout_fails_with_its_output_so_far(
+    tmp_path: Path,
+) -> None:
+    """A command queued for a CPU is not hung, so the time it spends queued must not count against its timeout.
+
+    The script pins itself and _QUEUED_COMPETITORS busy children to one CPU, so
+    three processes share it, and it prints its markers only once it has spent
+    _QUEUED_BURN_SECS on that CPU. That takes it about 1.2 s of wall time, more
+    than twice the _QUEUED_TIMEOUT_SECS timeout even on an idle host, yet it spends
+    almost none of that time as its own: it is queued, not running or blocked.
+    Each marker is built as the script runs, so only its output, never the command
+    the message quotes, can put one in the message.
+    """
+    script = tmp_path / "queued.py"
+    script.write_text(_QUEUED_SCRIPT, encoding="utf-8")
+    cpu = min(os.sched_getaffinity(0))
+    command = shlex.join(
+        [sys.executable, "-I", str(script), str(cpu), str(_QUEUED_COMPETITORS), str(_QUEUED_BURN_SECS)]
+    )
+
+    with pytest.raises(CommandTimedOut) as timed_out:
+        run_command(ShellCommand(command, tmp_path), timeout_secs=_QUEUED_TIMEOUT_SECS)
+
+    message = str(timed_out.value)
+    assert "OUT-SO-FAR" in message, message
+    assert "ERR-SO-FAR" in message, message
+
+
+def test_a_command_that_exits_leaves_no_process_it_started_running(tmp_path: Path) -> None:
+    result = run_command(ShellCommand("sleep 120 >/dev/null 2>&1 & echo $!", tmp_path), timeout_secs=60)
+    assert result.returncode == 0, describe_outcome(result)
+    background_pid = int(result.stdout)
+
+    survivors = not_gone_within([background_pid], seconds=10)
+    if survivors:
+        os.kill(background_pid, signal.SIGKILL)
+
+    assert not survivors, (
+        f"process {background_pid}, which the command started in the background, outlived the command's exit, so "
+        "a command that exits would leave its processes running after the test that started it ends"
+    )
+
+
 @pytest.mark.parametrize(
     "start",
     [
@@ -366,7 +422,7 @@ def test_a_command_still_running_at_its_timeout_fails_naming_it_its_directory_it
 def test_no_process_a_hung_probe_started_outlives_it(tmp_path: Path, start: ProbeStart) -> None:
     background_pid = _pid_of_a_background_child_killed_in_a_hang(tmp_path, start)
 
-    outlived = _not_gone_within([background_pid], seconds=10)
+    outlived = not_gone_within([background_pid], seconds=10)
     if outlived:
         os.kill(background_pid, signal.SIGKILL)
 
@@ -390,7 +446,7 @@ def test_no_process_outlives_a_hung_command_that_keeps_moving_processes_into_gro
     started = 0
     for trial in range(_REGROUP_TRIALS):
         timeouts = _timeouts_a_regrouping_hang_started(tmp_path / f"trial-{trial}", start)
-        survivors = _not_gone_within(timeouts, seconds=10)
+        survivors = not_gone_within(timeouts, seconds=10)
         for survivor in survivors:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(survivor, signal.SIGKILL)
