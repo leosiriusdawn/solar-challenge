@@ -192,14 +192,8 @@ def test_the_verify_env_caps_the_workers_n_auto_starts(project_root: Path) -> No
     )
 
 
-def test_dist_loadgroup_spreads_the_tests_of_an_xdist_group_over_workers(pytester: pytest.Pytester) -> None:
-    """Under `--dist loadgroup`, the tests sharing an xdist_group are spread over the workers as ungrouped tests are, so no test may need a group to pass.
-
-    pytest 9.2's Node.nodeid reads its structured NodeId, while pytest-xdist
-    3.8.0 appends the group to item._nodeid, which nothing reads, so the
-    scheduler never sees the group. A release that honours it again fails this
-    test, in the newest-releases lane first.
-    """
+def test_dist_loadgroup_runs_the_tests_of_an_xdist_group_on_one_worker(pytester: pytest.Pytester) -> None:
+    """Under `--dist loadgroup`, the tests that share an xdist_group run on one worker."""
     pytester.makepyfile(
         """
         from pathlib import Path
@@ -219,7 +213,8 @@ def test_dist_loadgroup_spreads_the_tests_of_an_xdist_group_over_workers(pyteste
 
     result.assert_outcomes(passed=4)
     workers = sorted({path.read_text() for path in pytester.path.glob("worker-of-case-*")})
-    assert workers == ["gw0", "gw1"], (
-        f"the four tests of one xdist_group ran on {workers}: a release honours the group again, so lock it, "
-        "drop the caveat in CLAUDE.md's parallel-suite bullet, and assert here that the four share one worker"
+    assert len(workers) == 1, (
+        f"the four tests of one xdist_group ran on {workers}, not on one worker: the locked pytest-xdist spreads an "
+        "xdist_group under --dist loadgroup, so a test that relies on its group runs beside tests it expects to run "
+        "alone"
     )
