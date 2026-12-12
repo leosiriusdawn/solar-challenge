@@ -24,8 +24,10 @@ from tests._orchestrator_config import verify_command
 
 # About 15x the slowest measured suite run (491 s on 3.11), as a budget of own
 # time. It exists only so a hang cannot stall the single-flight offline lane
-# forever: a blocked hang still fails about 7200 s in, and time the suite's
-# workers spend queued for a CPU does not count.
+# forever: a hang whose processes are blocked fails about 7200 s into the hang,
+# however crowded the host was before it. Time queued for a CPU does not count,
+# so only a host that keeps the suite queued stretches a case, and at most to the
+# wall-clock backstop of WALL_LIMIT_IN_BUDGETS budgets (40 h).
 _SUITE_OWN_TIME_SECS = 7200
 
 

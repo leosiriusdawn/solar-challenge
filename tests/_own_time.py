@@ -2,17 +2,20 @@
 """Bound a real child's process group by its own time, with the wall clock only a backstop.
 
 A group's members are the threads of its processes, each queued for a CPU on its own.
-A group's own time is the wall-clock time since a wait began, less the time its
-members spent queued for a CPU: the run delay Linux credits each one in
-/proc/PID/task/TID/schedstat, and a bound on any queue stint it has not credited yet.
-Time a member spends running or blocked counts, so a hung command still fails its
-budget; time the host keeps it runnable but off a CPU does not, so a crowded host
-fails a wait only at its wall-clock limit, WALL_LIMIT_IN_BUDGETS budgets long. Every
-thread of the whole group is metered because a command such as `npm run build:css`
-does its work in grandchildren while each parent sleeps, and node does some of its
-work, such as npm ci's file writes, on helper threads while its main thread waits on
-them. Members queued at once each count their own run delay, which can only make a
-wait more lenient. It reads /proc, so it is Linux-only.
+A group's own time accrues poll by poll. Each poll adds the wall-clock time since the
+previous one, less the queue time its members accrued in it: the run delay Linux
+credits each one in /proc/PID/task/TID/schedstat, plus the growth of a bound on any
+queue stint it has not credited yet. A poll never adds less than 0, nor more than the
+time it lasted. Time a member spends running or blocked counts, so a hung command
+still fails its budget, and a blocked hang fails about a budget into its blocked
+phase, however crowded the host was before; time the host keeps it runnable but off a
+CPU does not, so a crowded host fails a wait only at its wall-clock limit,
+WALL_LIMIT_IN_BUDGETS budgets long. Every thread of the whole group is metered because
+a command such as `npm run build:css` does its work in grandchildren while each parent
+sleeps, and node does some of its work, such as npm ci's file writes, on helper
+threads while its main thread waits on them. Members queued at once each count their
+own run delay, which can make a wait more lenient only in the poll they were queued
+in. It reads /proc, so it is Linux-only.
 
 Use run_on_own_time in place of `subprocess.run(..., timeout=...)` for a real child.
 """
@@ -128,24 +131,21 @@ class Reading:
     *elapsed* is how long the wait had lasted. *on_cpu* and *run_delay* are what
     every member seen during it spent on a CPU, and was credited as run delay, in
     that time, summed. *uncredited* bounds the time the members present at the poll
-    may have spent queued for a CPU that their run delay does not count yet.
+    may have spent queued for a CPU that their run delay does not count yet. *own* is
+    the group's own time, accrued poll by poll.
     """
 
     elapsed: float
     on_cpu: float
     run_delay: float
     uncredited: float
-
-    @property
-    def own(self) -> float:
-        """The group's own time: the wait's, less *run_delay* and *uncredited*, never below 0."""
-        return max(0.0, self.elapsed - self.run_delay - self.uncredited)
+    own: float
 
     def __str__(self) -> str:
         return (
             f"after {self.elapsed:.2f} s, the process group had spent {self.on_cpu:.2f} s on a CPU, been credited "
-            f"{self.run_delay:.2f} s of run delay and may have been queued for a CPU {self.uncredited:.2f} s more, "
-            f"leaving {self.own:.2f} s as its own"
+            f"{self.run_delay:.2f} s of run delay and may have been queued for a CPU {self.uncredited:.2f} s more; "
+            f"counted poll by poll, {self.own:.2f} s of the wait was its own"
         )
 
 
@@ -200,7 +200,7 @@ class _GroupMeter:
     def starting_from(cls, members: Mapping[int, MemberSnapshot]) -> _GroupMeter:
         """The meter when the wait takes *members* as their baselines, before any time has passed."""
         records = {tid: _MemberRecord(snapshot, snapshot, read_at=0.0, uncredited=0.0) for tid, snapshot in members.items()}
-        return cls(records, Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0))
+        return cls(records, Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0, own=0.0))
 
     def after_reading(self, members: Mapping[int, MemberSnapshot], *, elapsed: float) -> _GroupMeter:
         """This meter once the wait has read *members*, *elapsed* seconds in.
@@ -210,11 +210,19 @@ class _GroupMeter:
         """
         present = {tid: self._record_of(tid).after(snapshot, elapsed) for tid, snapshot in members.items()}
         records = {**self.records, **present}
+        run_delay = sum(record.run_delay for record in records.values())
+        uncredited = sum(record.uncredited for record in present.values())
+        previous = self.reading
+        own_in_poll = _own_time_in_poll(
+            lasted=elapsed - previous.elapsed,
+            queued=(run_delay + uncredited) - (previous.run_delay + previous.uncredited),
+        )
         reading = Reading(
             elapsed=elapsed,
             on_cpu=sum(record.on_cpu for record in records.values()),
-            run_delay=sum(record.run_delay for record in records.values()),
-            uncredited=sum(record.uncredited for record in present.values()),
+            run_delay=run_delay,
+            uncredited=uncredited,
+            own=previous.own + own_in_poll,
         )
         return _GroupMeter(records, reading)
 
@@ -222,6 +230,18 @@ class _GroupMeter:
         """The record of the member *tid*; for one not seen before, born since the wait's latest reading, a newborn's."""
         newborn = _MemberRecord(_AT_BIRTH, _AT_BIRTH, read_at=self.reading.elapsed, uncredited=0.0)
         return self.records.get(tid, newborn)
+
+
+def _own_time_in_poll(*, lasted: float, queued: float) -> float:
+    """The own time a poll adds: the *lasted* seconds it lasted less the *queued* seconds of queue time its members
+    accrued in it, never below 0 nor above *lasted*.
+
+    The floor confines queue time several members spend at once to its own poll, so
+    it never offsets a later poll in which the group is blocked. The ceiling holds
+    because *queued* falls when an uncredited bound drops, as when a member leaves,
+    and a bound that drops was never own time.
+    """
+    return min(lasted, max(0.0, lasted - queued))
 
 
 class OwnTimeExceeded(TimeoutError):

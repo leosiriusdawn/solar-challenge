@@ -219,7 +219,10 @@ which no reproduce command finds. It happened: once the e2e job's first red pass
   to the newest releases `pyproject.toml`'s ranges admit (`tests/newest_releases`), the
   releases a consumer that re-locks installs, so an upstream release that breaks this code
   files a fix task. It needs PyPI, which its probe asks. Like `interpreter-matrix` it has no
-  `timeout` prefix: its suite timeout bounds a hang.
+  `timeout` prefix: the suite's budget of 7200 s of its own time (`tests/_verify_suite.py`,
+  `tests/_own_time.py`) bounds a hang. A hang whose processes are blocked fails about 2 h in;
+  only a host that keeps the suite queued for a CPU can stretch a case toward the 40 h
+  wall-clock backstop.
 
 The legacy numeric and infra seams (`offline_lane_legacy_numeric_enabled`,
 `offline_lane_infra_enabled`) are off because this repo has neither script they run.

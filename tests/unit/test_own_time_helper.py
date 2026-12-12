@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Unit tests for tests/_own_time.py, which bounds a real child's process group by its own time.
 
-A group's own time is the wall-clock time of a wait less the time its members spent queued
-for a CPU. Time a member spends blocked counts, so a hung group still fails its budget; time
-the host keeps it runnable but off a CPU does not, so a crowded host fails a wait only at its
-wall-clock limit. The wait's rules run on a scripted host, so no verdict here depends on how
-busy the real one is; real processes check only what the real host provides, and what a
-run of a command gives back.
+A group's own time accrues poll by poll: the wall-clock time each poll lasted less the time
+its members spent queued for a CPU in it. Time a member spends blocked counts, so a hung group
+still fails its budget; time the host keeps it runnable but off a CPU does not, so a crowded
+host fails a wait only at its wall-clock limit. The wait's rules run on a scripted host, so no
+verdict here depends on how busy the real one is; real processes check only what the real host
+provides, and what a run of a command gives back.
 """
 
 import contextlib
@@ -269,7 +269,7 @@ def test_a_poll_never_adds_more_own_time_than_it_lasted() -> None:
 
 def test_a_reading_reports_every_figure_it_holds() -> None:
     """The figures differ, so each shows in the report as itself and none can stand in for another."""
-    reading = Reading(elapsed=9.0, on_cpu=1.0, run_delay=2.0, uncredited=3.0)
+    reading = Reading(elapsed=9.0, on_cpu=1.0, run_delay=2.0, uncredited=3.0, own=4.0)
     figures = {
         "elapsed": reading.elapsed,
         "on_cpu": reading.on_cpu,
@@ -281,13 +281,6 @@ def test_a_reading_reports_every_figure_it_holds() -> None:
     report = str(reading)
 
     assert [name for name, seconds in figures.items() if f"{seconds:.2f} s" not in report] == []
-
-
-def test_a_reading_never_reports_a_negative_own_time() -> None:
-    """The bound on an uncredited stint can overlap run delay already credited, but own time cannot go below 0."""
-    reading = Reading(elapsed=1.5, on_cpu=0.0, run_delay=1.5, uncredited=0.25)
-
-    assert reading.own == 0.0
 
 
 def _kill_and_reap(leader: subprocess.Popen[bytes]) -> None:
