@@ -47,7 +47,7 @@ dev = [
     "pytest-rerunfailures>=16.7",
     "ruff>=0.16.10",
     "requests>=2.34.2",  # used directly by tests/unit/test_network_guard_helper.py
-    "pytest-xdist>=3.8.0",
+    "pytest-xdist>=3.9.0",
 ]
 stochastic = []  # backward-compat alias; richardsonpy is now a core dependency
 web = [
