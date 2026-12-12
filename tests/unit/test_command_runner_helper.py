@@ -69,9 +69,9 @@ released_file.touch()
 
 _QUEUED_TIMEOUT_SECS = 0.5
 
-_QUEUED_COMPETITORS = 2
+_QUEUED_COMPETITORS = 11
 
-_QUEUED_BURN_SECS = 0.4
+_QUEUED_BURN_SECS = 0.1
 
 _QUEUED_SCRIPT = """\
 import os
@@ -372,13 +372,14 @@ def test_a_command_the_host_keeps_queued_for_a_cpu_past_its_timeout_fails_with_i
 ) -> None:
     """A command queued for a CPU is not hung, so the time it spends queued must not count against its timeout.
 
-    The script pins itself and _QUEUED_COMPETITORS busy children to one CPU, so
-    three processes share it, and it prints its markers only once it has spent
-    _QUEUED_BURN_SECS on that CPU. That takes it about 1.2 s of wall time, more
-    than twice the _QUEUED_TIMEOUT_SECS timeout even on an idle host, yet it spends
-    almost none of that time as its own: it is queued, not running or blocked.
-    Each marker is built as the script runs, so only its output, never the command
-    the message quotes, can put one in the message.
+    The script pins itself and _QUEUED_COMPETITORS busy children to one CPU, and it
+    prints its markers only once it has spent _QUEUED_BURN_SECS on that CPU. At its
+    share of the CPU, that takes it about 1.2 s of wall time, more than twice the
+    _QUEUED_TIMEOUT_SECS timeout even on an idle host. Its time on the CPU counts as
+    its own, but is a fifth of the timeout; its time queued behind its competitors
+    and the host's other processes does not count. Each marker is built as the
+    script runs, so only its output, never the command the message quotes, can put
+    one in the message.
     """
     script = tmp_path / "queued.py"
     script.write_text(_QUEUED_SCRIPT, encoding="utf-8")
