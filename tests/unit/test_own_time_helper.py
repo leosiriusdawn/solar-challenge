@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Unit tests for tests/_own_time.py, which bounds a real child's process group by its own time.
 
-A group's own time is the wall-clock time of a wait less the time its members spent queued
-for a CPU. Time a member spends blocked counts, so a hung group still fails its budget; time
-the host keeps it runnable but off a CPU does not, so a crowded host fails a wait only at its
-wall-clock limit. The wait's rules run on a scripted host, so no verdict here depends on how
-busy the real one is; real processes check only what the real host provides, and what a
-run of a command gives back.
+A group's own time accrues poll by poll: the wall-clock time each poll lasted less the time
+its members spent queued for a CPU in it. Time a member spends blocked counts, so a hung group
+still fails its budget; time the host keeps it runnable but off a CPU does not, so a crowded
+host fails a wait only at its wall-clock limit. The wait's rules run on a scripted host, so no
+verdict here depends on how busy the real one is; real processes check only what the real host
+provides, and what a run of a command gives back.
 """
 
 import contextlib
@@ -40,6 +40,11 @@ _on_linux = pytest.mark.skipif(sys.platform != "linux", reason="LINUX_HOST reads
 _ANY_GROUP = 1
 _LEADER = 1
 _GRANDCHILD = 3
+# Thread ids of the members a crowded group holds beside its leader.
+_CROWD = (11, 12, 13, 14)
+
+# How long the crowded members of a scripted group spend queued for a CPU before they block or leave.
+_CROWDED_FOR_SECS = 4.0
 
 _SCRIPTED_TIME_CEILING_SECS = 1000.0
 
@@ -221,9 +226,50 @@ def test_a_condition_that_holds_at_the_reading_past_a_limit_ends_the_wait(
     _wait(host, lambda: host.now > limit_in_budgets * budget_secs, budget_secs=budget_secs)
 
 
+def _crowded_host(member: _ScriptedMember, *, count: int) -> _ScriptedHost:
+    """A scripted host whose group holds a leader blocked throughout and *count* members scripted as *member*."""
+    return _ScriptedHost({_LEADER: _ScriptedMember(), **dict.fromkeys(_CROWD[:count], member)})
+
+
+@pytest.mark.defect("review:1822:3008d3f8ffe9")
+@pytest.mark.parametrize(
+    "member",
+    [
+        pytest.param(_ScriptedMember(run_delay_share=1, progress_until=_CROWDED_FOR_SECS), id="then-blocked"),
+        pytest.param(_ScriptedMember(run_delay_share=1, gone=_CROWDED_FOR_SECS), id="then-gone"),
+    ],
+)
+def test_a_group_that_queued_several_members_at_once_fails_a_budget_into_its_blocked_phase(
+    member: _ScriptedMember,
+) -> None:
+    """The three members are credited 3 s of run delay for every second until 4 s in, then the whole group is
+    blocked. Queue time members spend at once offsets only the poll it was spent in, so the wait fails about a budget
+    into the blocked phase."""
+    queued_until, budget_secs = _CROWDED_FOR_SECS, 1.0
+    host = _crowded_host(member, count=3)
+
+    with pytest.raises(OwnTimeExceeded) as raised:
+        _wait(host, lambda: False, budget_secs=budget_secs)
+
+    assert queued_until + budget_secs - host.poll < raised.value.reading.elapsed <= queued_until + budget_secs + host.poll
+
+
+def test_a_poll_never_adds_more_own_time_than_it_lasted() -> None:
+    """The four members are seen runnable with their times moving until they leave 4 s in, so each holds a poll's
+    bound of uncredited queue time when it leaves. The bounds they held then, 1 s in all, are not counted as own time
+    in the 0.25 s poll in which they are dropped, so the wait fails about a budget after they left."""
+    left_at, budget_secs = _CROWDED_FOR_SECS, 1.0
+    host = _crowded_host(_ScriptedMember(run_delay_share=1, state="R", gone=left_at), count=4)
+
+    with pytest.raises(OwnTimeExceeded) as raised:
+        _wait(host, lambda: False, budget_secs=budget_secs)
+
+    assert left_at + budget_secs - host.poll < raised.value.reading.elapsed <= left_at + budget_secs + host.poll
+
+
 def test_a_reading_reports_every_figure_it_holds() -> None:
     """The figures differ, so each shows in the report as itself and none can stand in for another."""
-    reading = Reading(elapsed=9.0, on_cpu=1.0, run_delay=2.0, uncredited=3.0)
+    reading = Reading(elapsed=9.0, on_cpu=1.0, run_delay=2.0, uncredited=3.0, own=4.0)
     figures = {
         "elapsed": reading.elapsed,
         "on_cpu": reading.on_cpu,
@@ -235,13 +281,6 @@ def test_a_reading_reports_every_figure_it_holds() -> None:
     report = str(reading)
 
     assert [name for name, seconds in figures.items() if f"{seconds:.2f} s" not in report] == []
-
-
-def test_a_reading_never_reports_a_negative_own_time() -> None:
-    """The bound on an uncredited stint can overlap run delay already credited, but own time cannot go below 0."""
-    reading = Reading(elapsed=1.5, on_cpu=0.0, run_delay=1.5, uncredited=0.25)
-
-    assert reading.own == 0.0
 
 
 def _kill_and_reap(leader: subprocess.Popen[bytes]) -> None:

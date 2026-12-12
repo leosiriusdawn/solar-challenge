@@ -421,7 +421,7 @@ def test_with_its_service_out_of_reach_the_jobs_outage_probe_reports_its_outage(
     probe = lane_outage_probe(project_root, job.name)
     environment = shared_uv_probe_environments.for_command(lane_job_steps(project_root, job.name).suite.command)
 
-    result = run_command(probe, environment, timeout_secs=300)
+    result = run_command(probe, environment, own_time_secs=300)
 
     assert result.returncode == os.EX_TEMPFAIL and result.stdout.startswith(f"{job.service}: "), (
         f"with everything off this machine behind a dead proxy, the {probe.label}, {probe.command!r}, reported no "

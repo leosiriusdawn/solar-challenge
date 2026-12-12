@@ -120,7 +120,7 @@ def _e2e_job_interpreter(project_root: Path, environments: SharedUvEnvironments)
         ["uv", "run", *uv_run_options(command), "python", "-c", "import sys; print(sys.executable)"]
     )
     outcome = run_command(
-        ShellCommand(print_interpreter, project_root), environments.for_command(command), timeout_secs=300
+        ShellCommand(print_interpreter, project_root), environments.for_command(command), own_time_secs=300
     )
     assert outcome.returncode == 0, (
         f"{print_interpreter!r} could not sync the e2e job's environment and name its Python; if uv could not "

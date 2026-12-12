@@ -62,7 +62,7 @@ COLLECTION_REPORT_PLUGIN = "solar_challenge_collection_report"
 COLLECTION_REPORT_PLUGIN_DIRECTORY = Path(__file__).resolve().parent / "_pytest_plugins"
 
 # So that a hung probe fails its test instead of stalling the verify.
-_COLLECT_TIMEOUT_SECS = 300
+_COLLECT_OWN_TIME_SECS = 300
 
 
 @dataclass(frozen=True)
@@ -145,7 +145,7 @@ def collect(
     command: Command,
     *pytest_args: str,
     env: Mapping[str, str] | None = None,
-    timeout_secs: float = _COLLECT_TIMEOUT_SECS,
+    own_time_secs: float = _COLLECT_OWN_TIME_SECS,
 ) -> Collection:
     """Run *command* as run_collect_only does, reading what its pytest collected from the collection-report plugin.
 
@@ -165,7 +165,7 @@ def collect(
             f"--collection-report={report_path}",
             *pytest_args,
             env=collect_env,
-            timeout_secs=timeout_secs,
+            own_time_secs=own_time_secs,
         )
         report = _read_report(report_path) if report_path.exists() else None
     return Collection(
@@ -210,15 +210,15 @@ def run_collect_only(
     command: Command,
     *pytest_args: str,
     env: Mapping[str, str] | None = None,
-    timeout_secs: float = _COLLECT_TIMEOUT_SECS,
+    own_time_secs: float = _COLLECT_OWN_TIME_SECS,
 ) -> CompletedProcess[str]:
     """Run *command* verbatim through run_command, in *env* (default: this process's environment).
 
     The pytest the command invokes only collects, with *pytest_args* added to its
     arguments. The mode travels in PYTEST_ADDOPTS, so the command's own args and
-    the project's ini addopts stay in force. A command still running after
-    *timeout_secs* raises run_command's CommandTimedOut.
+    the project's ini addopts stay in force. A command that spends more than
+    *own_time_secs* of its own time raises run_command's CommandTimedOut.
     """
     collect_env = dict(os.environ if env is None else env)
     collect_env["PYTEST_ADDOPTS"] = shlex.join(["--collect-only", *pytest_args])
-    return run_command(command, collect_env, timeout_secs=timeout_secs)
+    return run_command(command, collect_env, own_time_secs=own_time_secs)

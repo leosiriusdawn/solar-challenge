@@ -2,17 +2,20 @@
 """Bound a real child's process group by its own time, with the wall clock only a backstop.
 
 A group's members are the threads of its processes, each queued for a CPU on its own.
-A group's own time is the wall-clock time since a wait began, less the time its
-members spent queued for a CPU: the run delay Linux credits each one in
-/proc/PID/task/TID/schedstat, and a bound on any queue stint it has not credited yet.
-Time a member spends running or blocked counts, so a hung command still fails its
-budget; time the host keeps it runnable but off a CPU does not, so a crowded host
-fails a wait only at its wall-clock limit, WALL_LIMIT_IN_BUDGETS budgets long. Every
-thread of the whole group is metered because a command such as `npm run build:css`
-does its work in grandchildren while each parent sleeps, and node does some of its
-work, such as npm ci's file writes, on helper threads while its main thread waits on
-them. Members queued at once each count their own run delay, which can only make a
-wait more lenient. It reads /proc, so it is Linux-only.
+A group's own time accrues poll by poll. Each poll adds the wall-clock time since the
+previous one, less the queue time its members accrued in it: the run delay Linux
+credits each one in /proc/PID/task/TID/schedstat, plus the growth of a bound on any
+queue stint it has not credited yet. A poll never adds less than 0, nor more than the
+time it lasted. Time a member spends running or blocked counts, so a hung command
+still fails its budget, and a blocked hang fails about a budget into its blocked
+phase, however crowded the host was before; time the host keeps it runnable but off a
+CPU does not, so a crowded host fails a wait only at its wall-clock limit,
+WALL_LIMIT_IN_BUDGETS budgets long. Every thread of the whole group is metered because
+a command such as `npm run build:css` does its work in grandchildren while each parent
+sleeps, and node does some of its work, such as npm ci's file writes, on helper
+threads while its main thread waits on them. Members queued at once each count their
+own run delay, which can make a wait more lenient only in the poll they were queued
+in. It reads /proc, so it is Linux-only.
 
 Use run_on_own_time in place of `subprocess.run(..., timeout=...)` for a real child.
 """
@@ -128,24 +131,21 @@ class Reading:
     *elapsed* is how long the wait had lasted. *on_cpu* and *run_delay* are what
     every member seen during it spent on a CPU, and was credited as run delay, in
     that time, summed. *uncredited* bounds the time the members present at the poll
-    may have spent queued for a CPU that their run delay does not count yet.
+    may have spent queued for a CPU that their run delay does not count yet. *own* is
+    the group's own time, accrued poll by poll.
     """
 
     elapsed: float
     on_cpu: float
     run_delay: float
     uncredited: float
-
-    @property
-    def own(self) -> float:
-        """The group's own time: the wait's, less *run_delay* and *uncredited*, never below 0."""
-        return max(0.0, self.elapsed - self.run_delay - self.uncredited)
+    own: float
 
     def __str__(self) -> str:
         return (
             f"after {self.elapsed:.2f} s, the process group had spent {self.on_cpu:.2f} s on a CPU, been credited "
-            f"{self.run_delay:.2f} s of run delay and may have been queued for a CPU {self.uncredited:.2f} s more, "
-            f"leaving {self.own:.2f} s as its own"
+            f"{self.run_delay:.2f} s of run delay and may have been queued for a CPU {self.uncredited:.2f} s more; "
+            f"counted poll by poll, {self.own:.2f} s of the wait was its own"
         )
 
 
@@ -191,37 +191,71 @@ class _MemberRecord:
 
 @dataclass(frozen=True)
 class _GroupMeter:
-    """The readings of one wait: a record of every member it has seen, by thread id, and its latest *reading*."""
+    """The readings of one wait: a record of each member *present* at its latest *reading*, by thread id, and what the
+    members that have left since the wait began spent in it.
 
-    records: Mapping[int, _MemberRecord]
+    *departed_on_cpu* and *departed_run_delay* are what the members that have left
+    spent on a CPU, and were credited as run delay, by the last reading that found
+    each. A member that has left spends nothing more, so its times are added to them
+    once, when a reading first finds it gone, and a poll's work grows only with the
+    members present, however many short-lived processes the group has started.
+    """
+
+    present: Mapping[int, _MemberRecord]
+    departed_on_cpu: float
+    departed_run_delay: float
     reading: Reading
 
     @classmethod
     def starting_from(cls, members: Mapping[int, MemberSnapshot]) -> _GroupMeter:
         """The meter when the wait takes *members* as their baselines, before any time has passed."""
-        records = {tid: _MemberRecord(snapshot, snapshot, read_at=0.0, uncredited=0.0) for tid, snapshot in members.items()}
-        return cls(records, Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0))
+        present = {tid: _MemberRecord(snapshot, snapshot, read_at=0.0, uncredited=0.0) for tid, snapshot in members.items()}
+        reading = Reading(elapsed=0.0, on_cpu=0.0, run_delay=0.0, uncredited=0.0, own=0.0)
+        return cls(present, departed_on_cpu=0.0, departed_run_delay=0.0, reading=reading)
 
     def after_reading(self, members: Mapping[int, MemberSnapshot], *, elapsed: float) -> _GroupMeter:
         """This meter once the wait has read *members*, *elapsed* seconds in.
 
-        A member absent from *members* keeps its record, so the run delay it was
-        credited still counts, but it has no uncredited time.
+        A member present at the latest reading but absent from *members* has left:
+        the run delay it was credited still counts, but it has no uncredited time, and
+        a later member with its thread id is a newborn.
         """
         present = {tid: self._record_of(tid).after(snapshot, elapsed) for tid, snapshot in members.items()}
-        records = {**self.records, **present}
+        left = [record for tid, record in self.present.items() if tid not in present]
+        departed_on_cpu = self.departed_on_cpu + sum(record.on_cpu for record in left)
+        departed_run_delay = self.departed_run_delay + sum(record.run_delay for record in left)
+        run_delay = departed_run_delay + sum(record.run_delay for record in present.values())
+        uncredited = sum(record.uncredited for record in present.values())
+        previous = self.reading
+        own_in_poll = _own_time_in_poll(
+            lasted=elapsed - previous.elapsed,
+            queued=(run_delay + uncredited) - (previous.run_delay + previous.uncredited),
+        )
         reading = Reading(
             elapsed=elapsed,
-            on_cpu=sum(record.on_cpu for record in records.values()),
-            run_delay=sum(record.run_delay for record in records.values()),
-            uncredited=sum(record.uncredited for record in present.values()),
+            on_cpu=departed_on_cpu + sum(record.on_cpu for record in present.values()),
+            run_delay=run_delay,
+            uncredited=uncredited,
+            own=previous.own + own_in_poll,
         )
-        return _GroupMeter(records, reading)
+        return _GroupMeter(present, departed_on_cpu, departed_run_delay, reading)
 
     def _record_of(self, tid: int) -> _MemberRecord:
-        """The record of the member *tid*; for one not seen before, born since the wait's latest reading, a newborn's."""
+        """The record of the member *tid*; for one absent from the latest reading, born since it, a newborn's."""
         newborn = _MemberRecord(_AT_BIRTH, _AT_BIRTH, read_at=self.reading.elapsed, uncredited=0.0)
-        return self.records.get(tid, newborn)
+        return self.present.get(tid, newborn)
+
+
+def _own_time_in_poll(*, lasted: float, queued: float) -> float:
+    """The own time a poll adds: the *lasted* seconds it lasted less the *queued* seconds of queue time its members
+    accrued in it, never below 0 nor above *lasted*.
+
+    The floor confines queue time several members spend at once to its own poll, so
+    it never offsets a later poll in which the group is blocked. The ceiling holds
+    because *queued* falls when an uncredited bound drops, as when a member leaves,
+    and a bound that drops was never own time.
+    """
+    return min(lasted, max(0.0, lasted - queued))
 
 
 class OwnTimeExceeded(TimeoutError):
@@ -310,11 +344,11 @@ def run_on_own_time(
         except (OwnTimeExceeded, WallLimitExceeded) as exceeded:
             exceeded.add_note(
                 f"running {shlex.join(command)} in {cwd}\n"
-                f"its stdout:\n{_written_to(stdout)}\n"
-                f"its stderr:\n{_written_to(stderr)}"
+                f"its stdout:\n{written_to(stdout)}\n"
+                f"its stderr:\n{written_to(stderr)}"
             )
             raise
-        return subprocess.CompletedProcess(command, leader.returncode, _written_to(stdout), _written_to(stderr))
+        return subprocess.CompletedProcess(command, leader.returncode, written_to(stdout), written_to(stderr))
 
 
 def _wait_then_end_group(leader: subprocess.Popen[bytes], budget_secs: float) -> None:
@@ -325,19 +359,19 @@ def _wait_then_end_group(leader: subprocess.Popen[bytes], budget_secs: float) ->
     readable to the wait and no other group can take its group's id.
     """
     try:
-        wait_on_own_time(leader.pid, lambda: _exited_unreaped(leader.pid), budget_secs=budget_secs)
+        wait_on_own_time(leader.pid, lambda: exited_unreaped(leader.pid), budget_secs=budget_secs)
     finally:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(leader.pid, signal.SIGKILL)
         leader.wait()
 
 
-def _exited_unreaped(pid: int) -> bool:
+def exited_unreaped(pid: int) -> bool:
     """Whether this process's child *pid* has exited, observed without reaping it."""
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
-def _written_to(file: IO[str]) -> str:
+def written_to(file: IO[str]) -> str:
     """Everything written to *file* so far."""
     file.seek(0)
     return file.read()
