@@ -85,6 +85,7 @@ markers = [
     "slow: tests that make real external API calls (e.g. PVGIS)",
     "build: tests that invoke the build toolchain (uv build --wheel); requires uv and cached build-backend deps",
     "xdist_group(name): asks --dist loadgroup to run the tests sharing a name on one pytest-xdist worker; tests/unit/test_parallel_suite.py says whether it does",
+    "defect(ref): marks the test that reproduces the declared defect named ref",
 ]
 
 [tool.mypy]

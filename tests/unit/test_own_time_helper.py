@@ -40,6 +40,11 @@ _on_linux = pytest.mark.skipif(sys.platform != "linux", reason="LINUX_HOST reads
 _ANY_GROUP = 1
 _LEADER = 1
 _GRANDCHILD = 3
+# Thread ids of the members a crowded group holds beside its leader.
+_CROWD = (11, 12, 13, 14)
+
+# How long the crowded members of a scripted group spend queued for a CPU before they block or leave.
+_CROWDED_FOR_SECS = 4.0
 
 _SCRIPTED_TIME_CEILING_SECS = 1000.0
 
@@ -219,6 +224,47 @@ def test_a_condition_that_holds_at_the_reading_past_a_limit_ends_the_wait(
     host = _ScriptedHost({_LEADER: member})
 
     _wait(host, lambda: host.now > limit_in_budgets * budget_secs, budget_secs=budget_secs)
+
+
+def _crowded_host(member: _ScriptedMember, *, count: int) -> _ScriptedHost:
+    """A scripted host whose group holds a leader blocked throughout and *count* members scripted as *member*."""
+    return _ScriptedHost({_LEADER: _ScriptedMember(), **dict.fromkeys(_CROWD[:count], member)})
+
+
+@pytest.mark.defect("review:1822:3008d3f8ffe9")
+@pytest.mark.parametrize(
+    "member",
+    [
+        pytest.param(_ScriptedMember(run_delay_share=1, progress_until=_CROWDED_FOR_SECS), id="then-blocked"),
+        pytest.param(_ScriptedMember(run_delay_share=1, gone=_CROWDED_FOR_SECS), id="then-gone"),
+    ],
+)
+def test_a_group_that_queued_several_members_at_once_fails_a_budget_into_its_blocked_phase(
+    member: _ScriptedMember,
+) -> None:
+    """The three members are credited 3 s of run delay for every second until 4 s in, then the whole group is
+    blocked. Queue time members spend at once offsets only the poll it was spent in, so the wait fails about a budget
+    into the blocked phase."""
+    queued_until, budget_secs = _CROWDED_FOR_SECS, 1.0
+    host = _crowded_host(member, count=3)
+
+    with pytest.raises(OwnTimeExceeded) as raised:
+        _wait(host, lambda: False, budget_secs=budget_secs)
+
+    assert queued_until + budget_secs - host.poll < raised.value.reading.elapsed <= queued_until + budget_secs + host.poll
+
+
+def test_a_poll_never_adds_more_own_time_than_it_lasted() -> None:
+    """The four members are seen runnable with their times moving until they leave 4 s in, so each holds a poll's
+    bound of uncredited queue time when it leaves. The bounds they held then, 1 s in all, are not counted as own time
+    in the 0.25 s poll in which they are dropped, so the wait fails about a budget after they left."""
+    left_at, budget_secs = _CROWDED_FOR_SECS, 1.0
+    host = _crowded_host(_ScriptedMember(run_delay_share=1, state="R", gone=left_at), count=4)
+
+    with pytest.raises(OwnTimeExceeded) as raised:
+        _wait(host, lambda: False, budget_secs=budget_secs)
+
+    assert left_at + budget_secs - host.poll < raised.value.reading.elapsed <= left_at + budget_secs + host.poll
 
 
 def test_a_reading_reports_every_figure_it_holds() -> None:
