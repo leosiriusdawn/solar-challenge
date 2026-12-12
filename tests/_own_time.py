@@ -325,14 +325,14 @@ def _wait_then_end_group(leader: subprocess.Popen[bytes], budget_secs: float) ->
     readable to the wait and no other group can take its group's id.
     """
     try:
-        wait_on_own_time(leader.pid, lambda: _exited_unreaped(leader.pid), budget_secs=budget_secs)
+        wait_on_own_time(leader.pid, lambda: exited_unreaped(leader.pid), budget_secs=budget_secs)
     finally:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(leader.pid, signal.SIGKILL)
         leader.wait()
 
 
-def _exited_unreaped(pid: int) -> bool:
+def exited_unreaped(pid: int) -> bool:
     """Whether this process's child *pid* has exited, observed without reaping it."""
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 

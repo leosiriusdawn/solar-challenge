@@ -3,9 +3,13 @@
 
 run_command starts a command as the orchestrator does: verbatim through `sh -c`,
 in the command's directory, and, for a command with a role, such as an
-OrchestratorCommand, with DF_VERIFY_ROLE set to that role. The command runs in a
-session of its own, and no process in that session outlives a hang: at its
-timeout, every one of them is killed.
+OrchestratorCommand, with DF_VERIFY_ROLE set to that role. It bounds the command
+by a budget of its own time, as tests/_own_time.py defines it: time the host keeps
+the command queued for a CPU does not count, so a crowded host never passes a
+queued command off as a hung one, and the wall clock is only a backstop,
+WALL_LIMIT_IN_BUDGETS budgets long. The command runs in a session of its own, and
+however its run ends, every process in that session is killed, so none outlives
+it. It reads /proc, so it is Linux-only.
 
 describe_outcome describes how any run ended: its exit code, then the tail of
 each stream. describe_pytest_outcome describes a pytest run, such as the verify
@@ -19,9 +23,9 @@ Usage::
     )
     from tests._orchestrator_config import verify_command
 
-    result = run_command(verify_command(project_root, "test_command"), env, timeout_secs=600)
+    result = run_command(verify_command(project_root, "test_command"), env, own_time_secs=600)
     assert result.returncode == 0, describe_pytest_outcome(result)
-    version = run_command(ShellCommand("uv --version", project_root), timeout_secs=60)
+    version = run_command(ShellCommand("uv --version", project_root), own_time_secs=60)
     assert version.returncode == 0, describe_outcome(version)
 """
 
@@ -29,18 +33,18 @@ import contextlib
 import os
 import signal
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import IO, Literal, Protocol
 
+from tests._own_time import OwnTimeExceeded, WallLimitExceeded, exited_unreaped, wait_on_own_time
 from tests._pytest_report import failure_sections
 
 _STREAM_TAIL_CHARS = 5000
 
 _FAILURE_SECTION_HEAD_CHARS = 20_000
-
-_DRAIN_AFTER_KILL_SECS = 5
 
 _MAX_KILL_SWEEPS = 10
 
@@ -141,26 +145,36 @@ def _excerpt(section: str) -> str:
 
 
 class CommandTimedOut(Exception):
-    """A command was still running at its timeout, so it was killed with every process in its session.
+    """A command was still running past its budget of own time, or its wall-clock backstop, so it was killed with
+    every process in its session.
 
-    It holds the command, the directory it ran in, its timeout, and what it printed
-    to each stream before it was killed.
+    It holds the command, the directory it ran in, its budget of own time, the
+    reading of the wait it exceeded, and what it printed to each stream before it
+    was killed.
     """
 
-    def __init__(self, command: str, directory: Path, timeout_secs: float, stdout: str, stderr: str) -> None:
+    def __init__(
+        self,
+        command: str,
+        directory: Path,
+        exceeded: OwnTimeExceeded | WallLimitExceeded,
+        stdout: str,
+        stderr: str,
+    ) -> None:
         super().__init__(
-            f"{command!r} in {directory} was still running after {timeout_secs} s, so it was killed with every "
-            f"process in its session\n{_tails(stdout, stderr)}"
+            f"{command!r} in {directory} was still running {exceeded}, so it was killed with every process in its "
+            f"session\n{_tails(stdout, stderr)}"
         )
         self.command = command
         self.directory = directory
-        self.timeout_secs = timeout_secs
+        self.own_time_secs = exceeded.budget_secs
+        self.reading = exceeded.reading
         self.stdout = stdout
         self.stderr = stderr
 
 
 def run_command(
-    command: Command, env: Mapping[str, str] | None = None, *, timeout_secs: float
+    command: Command, env: Mapping[str, str] | None = None, *, own_time_secs: float
 ) -> subprocess.CompletedProcess[str]:
     """Run *command* verbatim through `sh -c` in its directory, in *env* (default: this process's environment).
 
@@ -169,61 +183,65 @@ def run_command(
     (verify.py::_resolve_verify_env) and offline lane
     (offline_lane_runs.py::_lane_env) set it; a command without one, such as a
     ShellCommand, runs in whatever role *env* holds. The command runs in a session
-    of its own, which no signal sent to this process reaches. If it is still
-    running after *timeout_secs*, it is killed with every process in its session
-    and CommandTimedOut is raised; if the call ends any other way before the
-    command does, an interrupt or an error, they are killed too. A process that
-    left the session, as a daemonizing tool's does, is beyond that kill, and the
-    output it holds open is read for at most _DRAIN_AFTER_KILL_SECS more.
+    of its own, which no signal sent to this process reaches.
+
+    The run is bounded by *own_time_secs* of the command's own time, as
+    tests/_own_time.py's wait_on_own_time meters it, over the shell's own process
+    group: if the group spends more than that, or the wait outlasts its wall-clock
+    backstop, CommandTimedOut is raised. A process that moves into a group of its
+    own, such as GNU timeout, goes unmetered, but the shell waits on it blocked,
+    and that time counts in full. Output goes to unnamed temporary files, not
+    pipes, so a process that left the session, as a daemonizing tool's does, can
+    hold none of the run's reads open. However the wait ends, a normal exit, a
+    timeout, an interrupt or an error, every process in the session is killed
+    before the shell is reaped; a process that left the session is beyond that kill.
     """
     command_env = dict(os.environ if env is None else env)
     if command.role is not None:
         command_env["DF_VERIFY_ROLE"] = command.role
-    shell = subprocess.Popen(
-        command.command,
-        shell=True,
-        cwd=command.directory,
-        env=command_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        stdout, stderr = shell.communicate(timeout=timeout_secs)
-    except subprocess.TimeoutExpired:
-        _kill_session(shell)
-        stdout, stderr = _drain(shell)
-        raise CommandTimedOut(command.command, command.directory, timeout_secs, stdout, stderr) from None
-    finally:
-        _kill_session(shell)
-    return subprocess.CompletedProcess(command.command, shell.returncode, stdout, stderr)
+    with (
+        tempfile.TemporaryFile("w+", errors="backslashreplace") as stdout,
+        tempfile.TemporaryFile("w+", errors="backslashreplace") as stderr,
+    ):
+        shell = subprocess.Popen(
+            command.command,
+            shell=True,
+            cwd=command.directory,
+            env=command_env,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+        try:
+            wait_on_own_time(shell.pid, lambda: exited_unreaped(shell.pid), budget_secs=own_time_secs)
+        except (OwnTimeExceeded, WallLimitExceeded) as exceeded:
+            _end_session(shell)
+            raise CommandTimedOut(
+                command.command, command.directory, exceeded, _written_to(stdout), _written_to(stderr)
+            ) from None
+        finally:
+            _end_session(shell)
+        return subprocess.CompletedProcess(command.command, shell.returncode, _written_to(stdout), _written_to(stderr))
 
 
-def _drain(shell: subprocess.Popen[str]) -> tuple[str, str]:
-    """Return what *shell*, whose session was just killed, printed to each stream.
+def _written_to(file: IO[str]) -> str:
+    """Everything written to *file* so far."""
+    file.seek(0)
+    return file.read()
 
-    A stream ends once no process holds it, so a process that left the session
-    can hold it open past the kill. The streams are read for at most
-    _DRAIN_AFTER_KILL_SECS, then closed with what was read by then.
+
+def _end_session(shell: subprocess.Popen[bytes]) -> None:
+    """Kill every process in *shell*'s session, then reap *shell*.
+
+    *shell* stays unreaped until then, so its pid, the session's id, cannot be
+    reused while the session's processes are looked for, and every process left in
+    the session dies, even after *shell* has exited.
     """
-    try:
-        stdout, stderr = shell.communicate(timeout=_DRAIN_AFTER_KILL_SECS)
-    except subprocess.TimeoutExpired as held_open:
-        for stream in (shell.stdout, shell.stderr):
-            if stream is not None:
-                stream.close()
-        shell.wait()
-        return _decoded(held_open.stdout), _decoded(held_open.stderr)
-    return stdout, stderr
+    _kill_session(shell)
+    shell.wait()
 
 
-def _decoded(output: bytes | None) -> str:
-    """Return *output*, the bytes a timed-out read gathered, as text: Popen decodes only a read that finishes."""
-    return (output or b"").decode(errors="replace")
-
-
-def _kill_session(shell: subprocess.Popen[str]) -> None:
+def _kill_session(shell: subprocess.Popen[bytes]) -> None:
     """SIGKILL every process in *shell*'s session, unless Popen has already reaped *shell*.
 
     *shell* leads a session of its own, so its pid is the session's id, which cannot
@@ -237,8 +255,7 @@ def _kill_session(shell: subprocess.Popen[str]) -> None:
     yet killed, until a sweep finds none or _MAX_KILL_SWEEPS have run: a process in
     a group of its own, such as a timeout whose command starts another, can start a
     group while a sweep looks. A killed group's processes stay listed until they
-    are reaped, so a sweep looks only for groups not yet killed. Where /proc cannot
-    be listed, as on macOS, only *shell*'s own group is killed.
+    are reaped, so a sweep looks only for groups not yet killed.
     """
     if shell.returncode is not None:
         return
@@ -260,7 +277,7 @@ def _kill_group(group: int) -> None:
 
 
 def _process_groups_in_session(session: int) -> set[int]:
-    """Return the group of each process /proc lists in the session *session*; none where /proc cannot be listed."""
+    """Return the group of each process /proc lists in the session *session*."""
     groups: set[int] = set()
     for pid in _pids_in_proc():
         with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -270,9 +287,5 @@ def _process_groups_in_session(session: int) -> set[int]:
 
 
 def _pids_in_proc() -> list[int]:
-    """Return the pid of each process /proc lists; none where /proc cannot be listed, as on macOS."""
-    try:
-        entries = os.listdir("/proc")
-    except OSError:
-        return []
-    return [int(entry) for entry in entries if entry.isdigit()]
+    """Return the pid of each process /proc lists."""
+    return [int(entry) for entry in os.listdir("/proc") if entry.isdigit()]

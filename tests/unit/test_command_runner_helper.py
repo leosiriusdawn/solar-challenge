@@ -46,7 +46,7 @@ _REGROUP_TRIALS = 10
 
 _REGROUP_TIMEOUT_SECS = 0.5
 
-# How a probe starts a hang command in a directory, with a timeout; it asserts the probe gave up on the hang.
+# How a probe starts a hang command in a directory, with a budget of own time; it asserts the probe gave up on the hang.
 ProbeStart = Callable[[str, Path, float], None]
 
 _HOLDER_LIFETIME_SECS = 60
@@ -149,34 +149,34 @@ def _hang(directory: Path, pid_file: Path) -> str:
     return f"sh {shlex.quote(str(script))}"
 
 
-def _hang_in_run_command(hang: str, directory: Path, timeout_secs: float) -> None:
+def _hang_in_run_command(hang: str, directory: Path, own_time_secs: float) -> None:
     with pytest.raises(CommandTimedOut):
-        run_command(ShellCommand(hang, directory), timeout_secs=timeout_secs)
+        run_command(ShellCommand(hang, directory), own_time_secs=own_time_secs)
 
 
-def _hang_in_run_command_under_gnu_timeout(hang: str, directory: Path, timeout_secs: float) -> None:
+def _hang_in_run_command_under_gnu_timeout(hang: str, directory: Path, own_time_secs: float) -> None:
     """GNU timeout puts itself and the hang in a process group of their own, inside the probe's session."""
-    _hang_in_run_command(f"timeout 300 {hang}", directory, timeout_secs)
+    _hang_in_run_command(f"timeout 300 {hang}", directory, own_time_secs)
 
 
-def _hang_in_collect(hang: str, directory: Path, timeout_secs: float) -> None:
+def _hang_in_collect(hang: str, directory: Path, own_time_secs: float) -> None:
     with pytest.raises(CommandTimedOut):
-        collect(ShellCommand(hang, directory), timeout_secs=timeout_secs)
+        collect(ShellCommand(hang, directory), own_time_secs=own_time_secs)
 
 
-def _hang_in_run_verify_suite(hang: str, directory: Path, timeout_secs: float) -> None:
+def _hang_in_run_verify_suite(hang: str, directory: Path, own_time_secs: float) -> None:
     """The hang is the test_command of a throwaway project in *directory*."""
     project_root = throwaway_lane_project(directory, hang, test_command=hang)
     with pytest.raises(pytest.fail.Exception):
-        run_verify_suite(project_root, os.environ, variant="in a probe", timeout_secs=timeout_secs)
+        run_verify_suite(project_root, os.environ, variant="in a probe", own_time_secs=own_time_secs)
 
 
 def _pid_of_a_background_child_killed_in_a_hang(directory: Path, start: ProbeStart) -> int:
     """Hang a probe started by *start* in *directory* until the probe gives up on it; return its background child's pid."""
     pid_file = directory / "background.pid"
     hang = _hang(directory, pid_file)
-    for timeout_secs in _HANG_TIMEOUTS_SECS:
-        start(hang, directory, timeout_secs)
+    for own_time_secs in _HANG_TIMEOUTS_SECS:
+        start(hang, directory, own_time_secs)
         if pid_file.exists():
             return int(pid_file.read_text(encoding="utf-8"))
     pytest.fail(f"the hang started no background child in hangs of {_HANG_TIMEOUTS_SECS} s")
@@ -225,9 +225,9 @@ def _holder_leaving_the_session(directory: Path, pid_file: Path, released_file: 
 
 def _timed_out_once_the_holder_left_the_session(command: str, directory: Path, pid_file: Path) -> CommandTimedOut:
     """Run *command*, which starts a holder writing *pid_file*, until it times out after the holder left the session."""
-    for timeout_secs in _HANG_TIMEOUTS_SECS:
+    for own_time_secs in _HANG_TIMEOUTS_SECS:
         with pytest.raises(CommandTimedOut) as timed_out:
-            run_command(ShellCommand(command, directory), timeout_secs=timeout_secs)
+            run_command(ShellCommand(command, directory), own_time_secs=own_time_secs)
         if pid_file.exists():
             return timed_out.value
     pytest.fail(f"the holder never left the probe's session in hangs of {_HANG_TIMEOUTS_SECS} s")
@@ -253,7 +253,7 @@ def _run_failing_pytest(directory: Path) -> subprocess.CompletedProcess[str]:
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--color=no", "--tb=short", "-rN", "test_probe.py"]
     )
     env = {name: value for name, value in os.environ.items() if name != "PYTEST_ADDOPTS"}
-    return run_command(ShellCommand(command, directory), env, timeout_secs=120)
+    return run_command(ShellCommand(command, directory), env, own_time_secs=120)
 
 
 def _report_separator(title: str) -> str:
@@ -266,7 +266,7 @@ def test_runs_the_command_verbatim_through_sh_in_its_directory_and_the_given_env
     (tmp_path / "marker.txt").write_text("in-the-command-directory\n", encoding="utf-8")
     command = f'cat marker.txt; echo "probe=${_PROBE_VARIABLE}"; echo on-stderr >&2; exit 3'
 
-    result = run_command(ShellCommand(command, tmp_path), {**os.environ, _PROBE_VARIABLE: "given"}, timeout_secs=60)
+    result = run_command(ShellCommand(command, tmp_path), {**os.environ, _PROBE_VARIABLE: "given"}, own_time_secs=60)
 
     assert result.args == command
     assert result.returncode == 3, describe_outcome(result)
@@ -279,7 +279,7 @@ def test_given_no_environment_the_command_runs_in_this_process_environment(
 ) -> None:
     monkeypatch.setenv(_PROBE_VARIABLE, "inherited")
 
-    result = run_command(ShellCommand(f'echo "probe=${_PROBE_VARIABLE}"', tmp_path), timeout_secs=60)
+    result = run_command(ShellCommand(f'echo "probe=${_PROBE_VARIABLE}"', tmp_path), own_time_secs=60)
 
     assert result.stdout == "probe=inherited\n", describe_outcome(result)
 
@@ -298,7 +298,7 @@ def test_an_orchestrator_command_runs_in_the_role_dark_factory_sets_for_it_over_
     monkeypatch.setenv("DF_VERIFY_ROLE", "merge")
     project_root = throwaway_lane_project(tmp_path, _ECHO_ROLE, test_command=_ECHO_ROLE)
 
-    result = run_command(command_of(project_root), timeout_secs=60)
+    result = run_command(command_of(project_root), own_time_secs=60)
 
     assert result.stdout == f"{role}\n", describe_outcome(result)
 
@@ -315,7 +315,7 @@ def test_a_shell_command_runs_in_the_given_environments_role_and_gets_none_of_it
 ) -> None:
     monkeypatch.delenv("DF_VERIFY_ROLE", raising=False)
 
-    result = run_command(ShellCommand(_ECHO_ROLE, tmp_path), {**os.environ, **given}, timeout_secs=60)
+    result = run_command(ShellCommand(_ECHO_ROLE, tmp_path), {**os.environ, **given}, own_time_secs=60)
 
     assert result.stdout == f"{printed}\n", describe_outcome(result)
 
@@ -334,7 +334,7 @@ def test_a_command_of_any_type_runs_in_the_role_it_carries_and_with_none_in_the_
     """Whether and how run_command sets DF_VERIFY_ROLE is the command's role field, never which type the command is."""
     monkeypatch.setenv("DF_VERIFY_ROLE", "merge")
 
-    result = run_command(_CommandOfAnotherType(_ECHO_ROLE, tmp_path, role), timeout_secs=60)
+    result = run_command(_CommandOfAnotherType(_ECHO_ROLE, tmp_path, role), own_time_secs=60)
 
     assert result.stdout == f"{printed}\n", describe_outcome(result)
 
@@ -357,7 +357,7 @@ def test_a_command_still_running_at_its_timeout_fails_naming_it_its_directory_it
     command = "printf OUT-%s SO-FAR; printf ERR-%s SO-FAR >&2; sleep 30"
 
     with pytest.raises(CommandTimedOut) as timed_out:
-        run_command(ShellCommand(command, tmp_path), timeout_secs=1)
+        run_command(ShellCommand(command, tmp_path), own_time_secs=1)
 
     message = str(timed_out.value)
     assert command in message
@@ -388,7 +388,7 @@ def test_a_command_the_host_keeps_queued_for_a_cpu_past_its_timeout_fails_with_i
     )
 
     with pytest.raises(CommandTimedOut) as timed_out:
-        run_command(ShellCommand(command, tmp_path), timeout_secs=_QUEUED_TIMEOUT_SECS)
+        run_command(ShellCommand(command, tmp_path), own_time_secs=_QUEUED_TIMEOUT_SECS)
 
     message = str(timed_out.value)
     assert "OUT-SO-FAR" in message, message
@@ -396,7 +396,7 @@ def test_a_command_the_host_keeps_queued_for_a_cpu_past_its_timeout_fails_with_i
 
 
 def test_a_command_that_exits_leaves_no_process_it_started_running(tmp_path: Path) -> None:
-    result = run_command(ShellCommand("sleep 120 >/dev/null 2>&1 & echo $!", tmp_path), timeout_secs=60)
+    result = run_command(ShellCommand("sleep 120 >/dev/null 2>&1 & echo $!", tmp_path), own_time_secs=60)
     assert result.returncode == 0, describe_outcome(result)
     background_pid = int(result.stdout)
 
@@ -467,7 +467,7 @@ def test_no_process_outlives_a_hung_command_that_keeps_moving_processes_into_gro
 def test_a_process_that_left_the_session_cannot_keep_a_timed_out_command_running_by_holding_its_output(
     tmp_path: Path,
 ) -> None:
-    """The kill never reaches that process, so the runner stops reading after a bound and fails with what it read."""
+    """The kill never reaches that process, but the runner reads the command's output from files, so it never waits for that process to let go of it and fails with what was written."""
     pid_file, released_file = tmp_path / "holder.pid", tmp_path / "holder.released"
     holder = _holder_leaving_the_session(tmp_path, pid_file, released_file)
 
@@ -478,7 +478,8 @@ def test_a_process_that_left_the_session_cannot_keep_a_timed_out_command_running
         os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
     assert held_open, (
         "the runner gave up on the timed-out command only once a process that had left its session let go of "
-        "its output, so such a process keeps a probe running for as long as it runs"
+        "its output, so the runner waits for such a process, which reading the output from files never does, and "
+        "such a process keeps a probe running for as long as it runs"
     )
     assert "HELD-OPEN" in str(timed_out)
 

@@ -22,13 +22,15 @@ import pytest
 from tests._command_runner import CommandTimedOut, run_command
 from tests._orchestrator_config import verify_command
 
-# About 15x the slowest measured suite run (491 s on 3.11). It exists only so a
-# hang cannot stall the single-flight offline lane forever.
-_SUITE_TIMEOUT_SECS = 7200
+# About 15x the slowest measured suite run (491 s on 3.11), as a budget of own
+# time. It exists only so a hang cannot stall the single-flight offline lane
+# forever: a blocked hang still fails about 7200 s in, and time the suite's
+# workers spend queued for a CPU does not count.
+_SUITE_OWN_TIME_SECS = 7200
 
 
 def run_verify_suite(
-    project_root: Path, env: Mapping[str, str], *, variant: str, timeout_secs: float = _SUITE_TIMEOUT_SECS
+    project_root: Path, env: Mapping[str, str], *, variant: str, own_time_secs: float = _SUITE_OWN_TIME_SECS
 ) -> CompletedProcess[str]:
     """Run *project_root*'s orchestrator test_command verbatim there, in *env*, as a task verify runs it.
 
@@ -38,6 +40,8 @@ def run_verify_suite(
     none of the processes it started, uv, pytest and its workers, running.
     """
     try:
-        return run_command(verify_command(project_root, "test_command"), env, timeout_secs=timeout_secs)
+        return run_command(verify_command(project_root, "test_command"), env, own_time_secs=own_time_secs)
     except CommandTimedOut as timed_out:
-        pytest.fail(f"the verify suite {variant} hung for {timeout_secs} s and was killed: {timed_out}")
+        pytest.fail(
+            f"the verify suite {variant} hung past its {own_time_secs:g} s budget of own time and was killed: {timed_out}"
+        )
