@@ -37,13 +37,13 @@ def run_verify_suite(
     """Run *project_root*'s orchestrator test_command verbatim there, in *env*, as a task verify runs it.
 
     *variant* says how this run differs from the per-task verify, e.g. "on Python
-    3.13", for the failure a hang raises. The suite runs through run_command, so a
-    hang, an interrupt or an error that ends the case before the suite does leaves
-    none of the processes it started, uv, pytest and its workers, running.
+    3.13", for the failure raised when the suite outlasts its budget of own time or
+    its wall-clock backstop; that failure quotes the reading, which says which. The
+    suite runs through run_command, so a hang, an interrupt or an error that ends
+    the case before the suite does leaves none of the processes it started, uv,
+    pytest and its workers, running.
     """
     try:
         return run_command(verify_command(project_root, "test_command"), env, own_time_secs=own_time_secs)
     except CommandTimedOut as timed_out:
-        pytest.fail(
-            f"the verify suite {variant} hung past its {own_time_secs:g} s budget of own time and was killed: {timed_out}"
-        )
+        pytest.fail(f"the verify suite {variant} did not finish within its limits and was killed: {timed_out}")

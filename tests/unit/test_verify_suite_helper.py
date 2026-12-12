@@ -50,5 +50,7 @@ def test_a_hung_suite_fails_the_calling_test_naming_the_variant_and_the_output_s
     with pytest.raises(pytest.fail.Exception) as failure:
         run_verify_suite(project, os.environ, variant="in a probe", own_time_secs=1)
 
-    assert "the verify suite in a probe hung past its 1 s budget of own time" in str(failure.value)
-    assert "OUT-SO-FAR" in str(failure.value)
+    message = str(failure.value)
+    assert "the verify suite in a probe did not finish within its limits and was killed" in message
+    assert "past its 1 s budget of own time" in message
+    assert "OUT-SO-FAR" in message
