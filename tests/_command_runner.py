@@ -37,9 +37,9 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Literal, Protocol
+from typing import Literal, Protocol
 
-from tests._own_time import OwnTimeExceeded, WallLimitExceeded, exited_unreaped, wait_on_own_time
+from tests._own_time import OwnTimeExceeded, WallLimitExceeded, exited_unreaped, wait_on_own_time, written_to
 from tests._pytest_report import failure_sections
 
 _STREAM_TAIL_CHARS = 5000
@@ -213,21 +213,20 @@ def run_command(
             start_new_session=True,
         )
         try:
-            wait_on_own_time(shell.pid, lambda: exited_unreaped(shell.pid), budget_secs=own_time_secs)
+            _wait_then_end_session(shell, own_time_secs)
         except (OwnTimeExceeded, WallLimitExceeded) as exceeded:
-            _end_session(shell)
             raise CommandTimedOut(
-                command.command, command.directory, exceeded, _written_to(stdout), _written_to(stderr)
+                command.command, command.directory, exceeded, written_to(stdout), written_to(stderr)
             ) from None
-        finally:
-            _end_session(shell)
-        return subprocess.CompletedProcess(command.command, shell.returncode, _written_to(stdout), _written_to(stderr))
+        return subprocess.CompletedProcess(command.command, shell.returncode, written_to(stdout), written_to(stderr))
 
 
-def _written_to(file: IO[str]) -> str:
-    """Everything written to *file* so far."""
-    file.seek(0)
-    return file.read()
+def _wait_then_end_session(shell: subprocess.Popen[bytes], own_time_secs: float) -> None:
+    """Wait on *shell*'s process group until *shell* exits; then, however the wait ended, end *shell*'s session."""
+    try:
+        wait_on_own_time(shell.pid, lambda: exited_unreaped(shell.pid), budget_secs=own_time_secs)
+    finally:
+        _end_session(shell)
 
 
 def _end_session(shell: subprocess.Popen[bytes]) -> None:

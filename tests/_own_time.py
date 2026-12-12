@@ -330,11 +330,11 @@ def run_on_own_time(
         except (OwnTimeExceeded, WallLimitExceeded) as exceeded:
             exceeded.add_note(
                 f"running {shlex.join(command)} in {cwd}\n"
-                f"its stdout:\n{_written_to(stdout)}\n"
-                f"its stderr:\n{_written_to(stderr)}"
+                f"its stdout:\n{written_to(stdout)}\n"
+                f"its stderr:\n{written_to(stderr)}"
             )
             raise
-        return subprocess.CompletedProcess(command, leader.returncode, _written_to(stdout), _written_to(stderr))
+        return subprocess.CompletedProcess(command, leader.returncode, written_to(stdout), written_to(stderr))
 
 
 def _wait_then_end_group(leader: subprocess.Popen[bytes], budget_secs: float) -> None:
@@ -357,7 +357,7 @@ def exited_unreaped(pid: int) -> bool:
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
-def _written_to(file: IO[str]) -> str:
+def written_to(file: IO[str]) -> str:
     """Everything written to *file* so far."""
     file.seek(0)
     return file.read()
