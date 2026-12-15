@@ -14,6 +14,21 @@ fused_memory:
   project_id: "solar_challenge"
   server_command: []
 
+# Leo 2026-12-15: the Claude CLI's MCP connect limit (ms) for the roles that
+# start a per-session plan-tools or verdict-tools server. The built-in 30 s was
+# missed under CPU load on other projects. 60 s here because this project keeps
+# the default 120 s startup grace; keep it well below
+# timeouts.startup_grace_secs. Restart tier: live at the next restart.
+role_env_overrides:
+  architect: &mcp_connect_env
+    MCP_TIMEOUT: "60000"
+  implementer: *mcp_connect_env
+  debugger: *mcp_connect_env
+  simple_task: *mcp_connect_env
+  reviewer_comprehensive: *mcp_connect_env
+  judge: *mcp_connect_env
+  merger: *mcp_connect_env
+
 # Escalation MCP; the port must match .mcp.json.
 escalation:
   queue_dir: "data/escalations"
