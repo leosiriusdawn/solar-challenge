@@ -114,7 +114,6 @@ sandbox:
   backend: landlock
 
 # Fleet-wide enforcement flags; restart tier.
-convert_to_blocked_enforce: true
 workflow_exit_contract_enforce: true
 
 psi_admission:
