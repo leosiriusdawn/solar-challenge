@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for solar_challenge.gridservices — EventWindow, rate bands, events config."""
+"""Tests for solar_challenge.gridservices — rate bands, events config."""
 
 import dataclasses
 import pickle
@@ -11,13 +11,12 @@ import pytest
 
 from solar_challenge.battery import BatteryConfig
 from solar_challenge.errors import ConfigurationError
+from solar_challenge.event_schedule import DEFAULT_EVENT_WINDOWS, EventWindow
 from solar_challenge.fleet import FleetResults
 from solar_challenge.gridservices import (
-    DEFAULT_EVENT_WINDOWS,
     GRID_SERVICES_RATE_BANDS,
     DeliveryBaseline,
     EventParticipation,
-    EventWindow,
     FlatGridServices,
     GridServicesAtEvents,
     GridServicesBand,
@@ -32,224 +31,9 @@ from solar_challenge.home import HomeConfig, SimulationResults
 from solar_challenge.load import LoadConfig
 from solar_challenge.location import Location
 from solar_challenge.pv import PVConfig
-from tests._unusable_numbers import UNUSABLE_NUMBERS
+from tests._unusable_numbers import NOT_FINITE_NUMBERS
 
-_NOT_FINITE_NUMBERS = [*UNUSABLE_NUMBERS, pytest.param("x", id="word")]
 _RATE_BAND_FIELDS = ("availability_gbp_per_kw_per_event", "utilisation_gbp_per_mwh", "flat_gbp_per_kw_per_year")
-_VALID_EVENT_WINDOW = EventWindow(months=(12,), weekdays=(0,), hours=(16,), events_per_year=1, event_hours=1.0)
-
-
-# ---------------------------------------------------------------------------
-# Step-1: EventWindow mask
-# ---------------------------------------------------------------------------
-
-
-class TestEventWindowMask:
-    """Tests for EventWindow.mask() — selects winter-weekday-evening hours."""
-
-    def test_event_window_mask_selects_winter_weekday_evening(self) -> None:
-        """mask() returns True exactly for winter weekday 16/17/18:xx hours."""
-        # Build a tz-aware DatetimeIndex with hand-verifiable points.
-        # Dec 2024: Dec 2 = Monday, Dec 7 = Saturday.
-        # Jul 2024: Jul 1 = Monday.
-        idx = pd.DatetimeIndex(
-            [
-                # Monday Dec 2 — various hours
-                "2024-12-02 15:00",
-                "2024-12-02 16:00",
-                "2024-12-02 17:00",
-                "2024-12-02 18:00",
-                "2024-12-02 19:00",
-                # Saturday Dec 7 — in-window hour (but weekend)
-                "2024-12-07 17:00",
-                # Monday Jul 1 — in-window hour (but summer)
-                "2024-07-01 17:00",
-            ],
-            tz="Europe/London",
-        )
-
-        ew = EventWindow(
-            months=(11, 12, 1, 2),
-            weekdays=(0, 1, 2, 3, 4),
-            hours=(16, 17, 18),
-            events_per_year=12,
-            event_hours=3.0,
-        )
-
-        mask = ew.mask(idx)
-
-        # Return type is a bool pd.Series indexed by the input
-        assert isinstance(mask, pd.Series)
-        assert mask.dtype == bool
-        assert mask.index.equals(idx)
-
-        # Mon Dec 15:00 — before window
-        assert not bool(mask.iloc[0])
-        # Mon Dec 16:00 — in window
-        assert bool(mask.iloc[1])
-        # Mon Dec 17:00 — in window
-        assert bool(mask.iloc[2])
-        # Mon Dec 18:00 — in window
-        assert bool(mask.iloc[3])
-        # Mon Dec 19:00 — hour excluded
-        assert not bool(mask.iloc[4])
-        # Sat Dec 17:00 — weekend excluded
-        assert not bool(mask.iloc[5])
-        # Mon Jul 17:00 — summer excluded
-        assert not bool(mask.iloc[6])
-
-        # Exactly 3 in-window rows: Mon Dec 16, 17, 18
-        assert int(mask.sum()) == 3
-
-    def test_event_window_mask_tz_naive(self) -> None:
-        """mask() works on tz-naive DatetimeIndex as well as tz-aware."""
-        # tz-naive index with same hand-verifiable points
-        idx = pd.DatetimeIndex(
-            [
-                "2024-12-02 15:00",  # Mon Dec, before window
-                "2024-12-02 17:00",  # Mon Dec, in window
-                "2024-12-07 17:00",  # Sat Dec, weekend excluded
-            ]
-        )
-
-        ew = EventWindow(
-            months=(11, 12, 1, 2),
-            weekdays=(0, 1, 2, 3, 4),
-            hours=(16, 17, 18),
-            events_per_year=12,
-            event_hours=3.0,
-        )
-        mask = ew.mask(idx)
-
-        assert isinstance(mask, pd.Series)
-        assert mask.dtype == bool
-        assert mask.index.equals(idx)
-        assert mask.tolist() == [False, True, False]
-
-    def test_mask_reads_its_index_without_a_warning(self) -> None:
-        """mask() raises no warning, not even a pandas deprecation such as 3.1's of the index's weekday alias."""
-        # Mon Dec 2 2024, 15:00 to 18:00: the first hour is before the window.
-        idx = pd.date_range("2024-12-02 15:00", periods=4, freq="h", tz="Europe/London")
-        window = EventWindow(
-            months=(11, 12, 1, 2),
-            weekdays=(0, 1, 2, 3, 4),
-            hours=(16, 17, 18),
-            events_per_year=12,
-            event_hours=3.0,
-        )
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            mask = window.mask(idx)
-
-        assert mask.tolist() == [False, True, True, True]
-
-
-# ---------------------------------------------------------------------------
-# Step-3: EventWindow validation
-# ---------------------------------------------------------------------------
-
-
-class TestEventWindowValidation:
-    """EventWindow __post_init__ raises ConfigurationError for invalid fields."""
-
-    def test_empty_months_raises(self) -> None:
-        """Empty months tuple raises ConfigurationError."""
-        with pytest.raises(ConfigurationError):
-            EventWindow(months=(), weekdays=(0,), hours=(16,), events_per_year=1, event_hours=1.0)
-
-    def test_empty_weekdays_raises(self) -> None:
-        """Empty weekdays tuple raises ConfigurationError."""
-        with pytest.raises(ConfigurationError):
-            EventWindow(months=(12,), weekdays=(), hours=(16,), events_per_year=1, event_hours=1.0)
-
-    def test_empty_hours_raises(self) -> None:
-        """Empty hours tuple raises ConfigurationError."""
-        with pytest.raises(ConfigurationError):
-            EventWindow(months=(12,), weekdays=(0,), hours=(), events_per_year=1, event_hours=1.0)
-
-    def test_lists_and_whole_numbers_are_held_as_the_tuples_and_numbers_read(self) -> None:
-        window = EventWindow(
-            months=[1, 2], weekdays=[0, 4], hours=[16.0, 17], events_per_year=12.0, event_hours=3
-        )
-        assert (window.months, window.weekdays, window.hours) == ((1, 2), (0, 4), (16, 17))
-        for values in (window.months, window.weekdays, window.hours):
-            assert type(values) is tuple
-            assert [type(value) for value in values] == [int, int]
-        assert window.events_per_year == 12
-        assert type(window.events_per_year) is int
-        assert window.event_hours == 3.0
-        assert type(window.event_hours) is float
-
-    @pytest.mark.parametrize(
-        ("field", "value", "message"),
-        [
-            pytest.param("months", (0,), "months[0] must be between 1 and 12, got 0", id="month-0"),
-            pytest.param("months", (13,), "months[0] must be between 1 and 12, got 13", id="month-13"),
-            pytest.param(
-                "months", (11, 0), "months[1] must be between 1 and 12, got 0", id="second-month-0"
-            ),
-            pytest.param("weekdays", (-1,), "weekdays[0] must be between 0 and 6, got -1", id="weekday--1"),
-            pytest.param("weekdays", (7,), "weekdays[0] must be between 0 and 6, got 7", id="weekday-7"),
-            pytest.param("hours", (-1,), "hours[0] must be between 0 and 23, got -1", id="hour--1"),
-            pytest.param("hours", (24,), "hours[0] must be between 0 and 23, got 24", id="hour-24"),
-            pytest.param("months", (1.5,), "months[0] must be a whole number, got 1.5", id="month-1.5"),
-            pytest.param("months", "x", "months must be a list of whole numbers, got 'x'", id="months-word"),
-            pytest.param("months", 12, "months must be a list of whole numbers, got 12", id="months-bare-12"),
-            pytest.param(
-                "events_per_year", 0, "events_per_year must be greater than 0, got 0", id="events-0"
-            ),
-            pytest.param(
-                "events_per_year", -1, "events_per_year must be greater than 0, got -1", id="events--1"
-            ),
-            pytest.param(
-                "events_per_year", 2.5, "events_per_year must be a whole number, got 2.5", id="events-2.5"
-            ),
-            pytest.param("event_hours", 0.0, "event_hours must be greater than 0, got 0.0", id="hours-0"),
-            pytest.param("event_hours", -1.0, "event_hours must be greater than 0, got -1.0", id="hours--1"),
-        ],
-    )
-    def test_a_value_its_field_cannot_hold_is_refused_naming_it(
-        self, field: str, value: object, message: str
-    ) -> None:
-        with pytest.raises(ConfigurationError) as exc_info:
-            dataclasses.replace(_VALID_EVENT_WINDOW, **{field: value})
-        assert str(exc_info.value) == message
-
-    @pytest.mark.parametrize("field", ["months", "weekdays", "hours"])
-    @pytest.mark.parametrize("value", _NOT_FINITE_NUMBERS)
-    def test_an_element_that_is_not_a_finite_number_is_refused_naming_its_position(
-        self, field: str, value: object
-    ) -> None:
-        with pytest.raises(ConfigurationError) as exc_info:
-            dataclasses.replace(_VALID_EVENT_WINDOW, **{field: (value,)})
-        assert str(exc_info.value) == f"{field}[0] must be a finite number, got {value!r}"
-
-    @pytest.mark.parametrize("field", ["events_per_year", "event_hours"])
-    @pytest.mark.parametrize("value", _NOT_FINITE_NUMBERS)
-    def test_a_number_that_is_not_a_finite_number_is_refused_naming_it(
-        self, field: str, value: object
-    ) -> None:
-        with pytest.raises(ConfigurationError) as exc_info:
-            dataclasses.replace(_VALID_EVENT_WINDOW, **{field: value})
-        assert str(exc_info.value) == f"{field} must be a finite number, got {value!r}"
-
-    def test_valid_event_window_is_frozen(self) -> None:
-        """Valid EventWindow is frozen — attribute assignment raises FrozenInstanceError."""
-        ew = EventWindow(months=(12,), weekdays=(0,), hours=(16,), events_per_year=1, event_hours=1.0)
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            ew.months = (11,)  # type: ignore[misc]
-
-    def test_valid_event_window_is_picklable(self) -> None:
-        """Valid EventWindow survives a pickle round-trip equal to the original."""
-        ew = EventWindow(
-            months=(11, 12, 1, 2),
-            weekdays=(0, 1, 2, 3, 4),
-            hours=(16, 17, 18),
-            events_per_year=12,
-            event_hours=3.0,
-        )
-        assert pickle.loads(pickle.dumps(ew)) == ew
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +217,7 @@ class TestGridServicesRateBands:
         assert str(exc_info.value) == f"{field} must be at least 0, got -1.0"
 
     @pytest.mark.parametrize("field", _RATE_BAND_FIELDS)
-    @pytest.mark.parametrize("value", _NOT_FINITE_NUMBERS)
+    @pytest.mark.parametrize("value", NOT_FINITE_NUMBERS)
     def test_rate_band_refuses_a_rate_that_is_not_a_finite_number_naming_it(
         self, field: str, value: object
     ) -> None:
@@ -638,7 +422,7 @@ class TestGridServicesEventsConfigValidation:
             "utilisation_gbp_per_mwh",
         ],
     )
-    @pytest.mark.parametrize("value", _NOT_FINITE_NUMBERS)
+    @pytest.mark.parametrize("value", NOT_FINITE_NUMBERS)
     def test_a_number_that_is_not_a_finite_number_is_refused_naming_it(
         self, field: str, value: object
     ) -> None:
@@ -1775,7 +1559,7 @@ class TestPricingValuesPriceAFleet:
             FlatGridServices(rate)
         assert str(exc_info.value) == f"income_per_kw_per_year_gbp must be greater than 0, got {rate!r}"
 
-    @pytest.mark.parametrize("rate", _NOT_FINITE_NUMBERS)
+    @pytest.mark.parametrize("rate", NOT_FINITE_NUMBERS)
     def test_flat_refuses_a_rate_that_is_not_a_finite_number_naming_it(self, rate: object) -> None:
         with pytest.raises(ConfigurationError) as exc_info:
             FlatGridServices(rate)
