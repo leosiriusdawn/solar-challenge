@@ -256,14 +256,16 @@ This project is a dark-factory orchestrator target (onboarded via `factory-init`
   refused, pvlib's JSONDecodeError on PVGIS's HTML error page. The HTTP status
   is at the end of the traceback, in the pass's `detect.log` under the main
   checkout's `data/orchestrator/offline-lane/pvgis/`. A JSONDecodeError with no
-  HTTPError beneath it is the page a redirect led to, and `curl -sI` on the tmy
-  URL shows where PVGIS sends it: a redirect to the JRC's
-  temporary-unavailability page is its maintenance, an outage the probe
-  reports. If the named tests pass, the red was a PVGIS outage that outlasted
-  the run and its confirm re-run; it needs no code change. If every test
-  ERRORs at setup of `bristol_tmy` and the probe reports an outage, PVGIS is
-  still out of reach: retry later before changing code. Any other failure
-  means PVGIS's response, or pvlib's mapping of it, has changed.
+  HTTPError beneath it may be the page a redirect led to; `curl -sI` on the tmy
+  URL tells which. A redirect to the JRC's temporary-unavailability page is its
+  maintenance, an outage the probe reports. With no redirect, PVGIS answered at
+  the URL asked, so a body there that is not JSON is a change in its response,
+  which the bullet's last sentence covers. If the named tests pass, the red was
+  a PVGIS outage that outlasted the run and its confirm re-run; it needs no
+  code change. If every test ERRORs at setup of `bristol_tmy` and the probe
+  reports an outage, PVGIS is still out of reach: retry later before changing
+  code. Any other failure means PVGIS's response, or pvlib's mapping of it, has
+  changed.
 - The lane's `css-build` job rebuilds the web package's `static/dist/style.css`
   from the committed sources and `package-lock.json` in a scratch copy, and
   fails when the committed file differs. Tailwind scans the raw text of
