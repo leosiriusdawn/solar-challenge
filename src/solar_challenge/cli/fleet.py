@@ -319,13 +319,14 @@ def sweep(
 
     if param is None:
         source = "YAML"
-        param_name, sweep_spec, sweep_points = _yaml_sweep(raw_config)
+        param_name, sweep_spec, document_points = _yaml_sweep(raw_config)
     else:
         source = "CLI"
-        param_name, sweep_spec, sweep_points = _param_sweep(
+        param_name, sweep_spec, document_points = _param_sweep(
             raw_config, param, min_val, max_val, steps, mode
         )
-    start_date, end_date = _sweep_bounds(sweep_points, start=start, end=end)
+    sweep_points = _windowed(document_points, start=start, end=end)
+    start_date, end_date = _sweep_bounds(sweep_points)
     print_info(
         cli,
         f"{source} sweep: {param_name} from {sweep_spec.min} to {sweep_spec.max} "
@@ -488,17 +489,28 @@ def _yaml_sweep(
     return swept_parameter_path(placement), sweep_spec, parse_sweep_scenarios(raw_config)
 
 
-def _sweep_bounds(
+def _windowed(
     points: list[tuple[float, ScenarioConfig]],
     *,
     start: Optional[datetime],
     end: Optional[datetime],
-) -> tuple[pd.Timestamp, pd.Timestamp]:
-    """The start and end every point of the sweep simulates over, which is its document's period with each flag replacing only its own day.
+) -> list[tuple[float, ScenarioConfig]]:
+    """Each point with its scenario's period's days replaced as with_window_options replaces them, each flag replacing only its own day.
 
-    Every point holds that one period: a YAML sweep reads the document's blocks once, a ${VAR} stands only for a number, which is neither a day nor a timezone, and a knob edits homes, the SEG rate or finance, never the period or location.
+    The point's homes, and the event windows ScenarioConfig.simulated_homes enrols them in, are then resolved over the days the sweep simulates.
+
+    Raises:
+        ConfigurationError: As with_window_options refuses the first point's scenario, naming the flag, when the flags leave no window.
     """
-    return with_window_options(points[0][1], start=start, end=end).simulation_bounds()
+    return [(value, with_window_options(scenario, start=start, end=end)) for value, scenario in points]
+
+
+def _sweep_bounds(points: list[tuple[float, ScenarioConfig]]) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """The start and end every point of the windowed sweep simulates over.
+
+    Every point holds that one period: a YAML sweep reads the document's blocks once, a ${VAR} stands only for a number, which is neither a day nor a timezone, a knob edits homes, the SEG rate or finance, never the period or location, and _windowed gives each point the same flags.
+    """
+    return points[0][1].simulation_bounds()
 
 
 def _homes_done_on(progress: Progress, task: TaskID) -> HomesDone:
