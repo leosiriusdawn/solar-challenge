@@ -38,6 +38,9 @@ _LOOPBACK_KEY = _LOOPBACK_TLS / "loopback-key.pem"
 _STAND_IN_PATIENCE_S = 10.0
 """Seconds a TLS stand-in waits for the probe's connection before it gives up, so a probe that never connects fails its test instead of hanging it."""
 
+_REDIRECT_TARGET = "redirect-target"
+"""The path every 3xx answer of the stand-in redirects to; it answers 200 unless `statuses` names it, as the JRC's temporary-unavailability page answers PVGIS's redirect."""
+
 
 def _origin_on(port: int, scheme: str = "http") -> str:
     """The origin of a server speaking *scheme* on *port* of this machine."""
@@ -70,7 +73,9 @@ class _BodyFault(Enum):
 class _ServiceStandIn(socketserver.TCPServer):
     """An HTTP server on this machine that answers each GET with the status *statuses* sets for its name, 200 for any other, and with the whole of its body unless *body_faults* sets a fault for the name, recording each request it receives.
 
-    The stalls of its answers end when *stalls_over* is set.
+    A 3xx answer also redirects to _REDIRECT_TARGET, a name no request asks
+    for, so no redirect loops. The stalls of its answers end when *stalls_over*
+    is set.
     """
 
     def __init__(self, statuses: Mapping[str, int], body_faults: Mapping[str, _BodyFault]) -> None:
@@ -90,7 +95,10 @@ class _AnswersWithTheNamesStatusAndBodyFault(BaseHTTPRequestHandler):
         self.server.received.append(_ReceivedRequest(name, parse_qs(url.query)))
         body = b"stand-in"
         fault = self.server.body_faults.get(name)
-        self.send_response(self.server.statuses.get(name, HTTPStatus.OK))
+        status = self.server.statuses.get(name, HTTPStatus.OK)
+        self.send_response(status)
+        if HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST:
+            self.send_header("Location", f"/{_REDIRECT_TARGET}")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body if fault is None else body[: len(body) // 2])
@@ -189,6 +197,25 @@ def test_an_answer_pvgis_gave_to_a_request_it_judged_is_no_outage(
         exit_status = probe.main(["pvgis", "--api-url", _pvgis_api_url_at(origin)])
 
     assert (exit_status, capsys.readouterr().out) == (0, "")
+
+
+@pytest.mark.parametrize(("endpoint", "status"), [("tmy", 302), ("tmy", 301), ("tmy", 307), ("seriescalc", 302)])
+def test_a_pvgis_request_redirected_anywhere_is_an_outage_named_on_one_line(
+    probe: ModuleType, capsys: pytest.CaptureFixture[str], endpoint: str, status: int
+) -> None:
+    """pvlib reads whatever page a redirect leads to as the endpoint's JSON, so a redirect was not served, as when PVGIS answered 302 to the JRC's temporary-unavailability page during its maintenance.
+
+    The probe never fetches the page the redirect points at, and its stderr
+    names where the redirect points, so a human sees where PVGIS sent the
+    request.
+    """
+    with _stand_in({endpoint: status}) as (origin, received):
+        exit_status = probe.main(["pvgis", "--api-url", _pvgis_api_url_at(origin)])
+
+    captured = capsys.readouterr()
+    assert (exit_status, captured.out) == (os.EX_TEMPFAIL, f"PVGIS: {endpoint}: HTTP {status}\n")
+    assert _REDIRECT_TARGET not in [request.name for request in received]
+    assert f"/{_REDIRECT_TARGET}" in captured.err
 
 
 @pytest.mark.parametrize("fault", list(_BodyFault))
@@ -419,6 +446,54 @@ def test_the_pypi_and_npm_probes_read_no_body(
 
     assert (exit_status, capsys.readouterr().out) == (0, "")
     assert [request.name for request in received] == asked
+
+
+@pytest.mark.parametrize(
+    ("service", "option", "lock_name", "lock_text_at", "redirected"),
+    [
+        pytest.param(
+            "pypi",
+            "--uv-lock",
+            "uv.lock",
+            lambda origin: _uv_lock(_EDITABLE_PROJECT, _demo_package_pinned_from(origin)),
+            "demo-package",
+            id="pypi-index",
+        ),
+        pytest.param(
+            "pypi",
+            "--uv-lock",
+            "uv.lock",
+            lambda origin: _uv_lock(_EDITABLE_PROJECT, _demo_package_pinned_from(origin)),
+            "demo_package-1.0-py3-none-any.whl",
+            id="pypi-files",
+        ),
+        pytest.param(
+            "npm",
+            "--package-lock",
+            "package-lock.json",
+            lambda origin: _package_lock(_NPM_ROOT, _demo_resolved_at(origin)),
+            "demo-1.0.0.tgz",
+            id="npm-tarball",
+        ),
+    ],
+)
+def test_a_pypi_or_npm_request_redirected_to_where_it_is_served_is_usable(
+    probe: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    service: str,
+    option: str,
+    lock_name: str,
+    lock_text_at: Callable[[str], str],
+    redirected: str,
+) -> None:
+    """uv and npm follow a registry's redirect to wherever it serves the file, so the redirect rule is PVGIS's alone."""
+    with _stand_in({redirected: 302}) as (origin, received):
+        lock = _write(tmp_path / lock_name, lock_text_at(origin))
+        exit_status = probe.main([service, option, str(lock)])
+
+    assert (exit_status, capsys.readouterr().out) == (0, "")
+    assert _REDIRECT_TARGET in [request.name for request in received]
 
 
 @pytest.mark.parametrize(
