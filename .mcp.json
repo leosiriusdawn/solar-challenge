@@ -6,7 +6,10 @@
     },
     "escalation": {
       "type": "http",
-      "url": "http://127.0.0.1:8106/mcp"
+      "url": "http://127.0.0.1:8106/mcp",
+      "headers": {
+        "X-Escalation-Identity": "${ESCALATION_IDENTITY:-interactive}"
+      }
     }
   }
 }
