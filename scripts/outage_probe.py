@@ -11,7 +11,8 @@ whether the service served it, never by what it served:
   request it does not serve, then exit os.EX_TEMPFAIL: 75, the outage status of
   dark-factory's LaneCommand.outage_probe. The causes are a fixed vocabulary, so
   the line is identical on every run of one outage: "HTTP <status>" for a 403, a
-  429 or any 5xx; "no answer within <timeout> s" for an answer, or the rest of a
+  429 or any 5xx, and for a redirect (any 3xx) of a request whose service serves
+  it only at the URL asked; "no answer within <timeout> s" for an answer, or the rest of a
   body the probe reads, that does not arrive for the timeout; "ChunkedEncodingError"
   for an answer whose body is cut short; or the name of the requests
   ConnectionError raised (ConnectionError, ProxyError, SSLError, ...). The URL
@@ -26,7 +27,10 @@ Bristol's TMY through PvgisTmy, which asks PVGIS_API_URL's tmy and seriescalc
 endpoints for Location.bristol() over CLIMATE_YEARS. The probe asks both the
 same, and its outage line is "PVGIS: <endpoint>: <cause>". The tests read each
 answer's body, so the probe reads it whole too: an answer whose body is cut
-short, or stops arriving, was not served.
+short, or stops arriving, was not served. PVGIS serves each answer at the URL
+asked, so the probe follows no PVGIS redirect and counts one as an outage.
+During the JRC's maintenance, every PVGIS path answers 302, pointing at the
+JRC's temporary-unavailability page, which answers 200.
 
 pypi: the interpreter-matrix and newest-releases jobs install what uv.lock pins
 from PyPI, and newest-releases also resolves the newest releases from its
@@ -78,12 +82,13 @@ _PVGIS_ENDPOINTS = ("tmy", "seriescalc")
 
 @dataclass(frozen=True)
 class _Request:
-    """A GET the probe sends a service: the step its outage line names, the URL, the query sent with it, and whether the service has served it only once its whole body has arrived (reads_body)."""
+    """A GET the probe sends a service: the step its outage line names, the URL, the query sent with it, whether the service has served it only once its whole body has arrived (reads_body), and whether a redirect means the service did not serve it (redirect_is_outage)."""
 
     step: str
     url: str
     query: Mapping[str, float | str] = field(default_factory=lambda: MappingProxyType({}))
     reads_body: bool = False
+    redirect_is_outage: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,16 @@ class _Outage:
 def _is_outage_status(status: int) -> bool:
     """Whether *status* is the service refusing a request or failing to serve it."""
     return status in (HTTPStatus.FORBIDDEN, HTTPStatus.TOO_MANY_REQUESTS) or status >= HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+def _is_redirect_status(status: int) -> bool:
+    """Whether *status* is a redirect, any 3xx: HTTPStatus.is_redirection would say so only from Python 3.12, and requires-python admits 3.11."""
+    return HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST
+
+
+def _not_served(request: _Request, status: int) -> bool:
+    """Whether *status*, answering *request*, means the service refused it, failed to serve it, or, for a request that redirect_is_outage, sent it elsewhere."""
+    return _is_outage_status(status) or (request.redirect_is_outage and _is_redirect_status(status))
 
 
 def _caused_by_a_timeout(error: BaseException) -> bool:
@@ -137,17 +152,28 @@ def _read_body_whole(response: requests.Response) -> None:
 
 
 def _outage_at(request: _Request, timeout: float) -> _Outage | None:
-    """The outage *request* meets, or None when the service serves it; the body is read only for a request that reads_body, after a status that is no outage."""
+    """The outage *request* meets, or None when the service serves it; a redirect is followed only for a request that is not redirect_is_outage, and the body is read only for a request that reads_body, after a status that is no outage."""
     try:
-        with requests.get(request.url, params=request.query, timeout=timeout, stream=True) as response:
-            status, reason = response.status_code, response.reason
-            if request.reads_body and not _is_outage_status(status):
+        with requests.get(
+            request.url,
+            params=request.query,
+            timeout=timeout,
+            stream=True,
+            allow_redirects=not request.redirect_is_outage,
+        ) as response:
+            status, reason, location = response.status_code, response.reason, response.headers.get("Location")
+            if request.reads_body and not _not_served(request, status):
                 _read_body_whole(response)
     except requests.Timeout as error:
         return _Outage(f"no answer within {timeout:g} s", str(error))
     except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as error:
         return _Outage(type(error).__name__, str(error))
-    return _Outage(f"HTTP {status}", reason) if _is_outage_status(status) else None
+    return _Outage(f"HTTP {status}", _status_detail(status, reason, location)) if _not_served(request, status) else None
+
+
+def _status_detail(status: int, reason: str, location: str | None) -> str:
+    """The detail stderr gives for an answer of *status*: its *reason*, and, for a redirect, the *location* it points at when it names one, so a human sees where the service sent the request."""
+    return f"{reason} -> {location}" if _is_redirect_status(status) and location else reason
 
 
 def _pvgis(api_url: str) -> _Service:
@@ -155,6 +181,8 @@ def _pvgis(api_url: str) -> _Service:
 
     Each is asked for the contract tests' point, with the arguments of their TMY
     request that get_pvgis_tmy sends PVGIS as query parameters of the same name.
+    pvlib parses whatever page a redirect leads to as the endpoint's JSON, so a
+    redirect was not served.
     """
     bristol = Location.bristol()
     query: Mapping[str, float | str] = MappingProxyType(
@@ -166,7 +194,10 @@ def _pvgis(api_url: str) -> _Service:
     )
     return _Service(
         "PVGIS",
-        tuple(_Request(endpoint, api_url + endpoint, query, reads_body=True) for endpoint in _PVGIS_ENDPOINTS),
+        tuple(
+            _Request(endpoint, api_url + endpoint, query, reads_body=True, redirect_is_outage=True)
+            for endpoint in _PVGIS_ENDPOINTS
+        ),
     )
 
 
