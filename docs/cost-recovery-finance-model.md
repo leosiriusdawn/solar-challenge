@@ -457,9 +457,13 @@ grid_services_income(t) = M.annual_income_gbp(F_t)
               the mean over event window w's event days of the fleet's firm
               spare battery capacity (kW), see §8.1
     a = availability rate (£/kW/event), U = utilisation rate (£/MWh): the band's,
-        unless the configuration overrides them
+        unless the configuration overrides them; availability_gbp_per_kw_per_event
+        overrides a and utilisation_gbp_per_mwh overrides U, each independently,
+        and an override left None falls back to the rate of the band it names
     u = utilisation_factor, h_w = event_hours, N_w = events_per_year,
     s = aggregator_share
+    each window's term, net of s, is that window's income: the breakdown's
+    per_window_income_gbp, whose sum is the annual income
 ```
 
 **Grid-services income** is priced at each simulated age from that age's own

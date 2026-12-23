@@ -1,60 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Grid-services event-window model for domestic battery capacity-at-events pricing.
+"""Grid-services pricing: what a simulated fleet's batteries earn from grid services.
 
-Encodes the event-window scheduling and banded-rate decomposition for the
-capacity-at-events grid-services pricing model introduced in the enhanced
-grid-services PRD (docs/prds/enhanced-grid-services-capacity-at-events.md).
+The three pricing values, :class:`NoGridServices`, :class:`FlatGridServices` and
+:class:`GridServicesEventsConfig`, together :data:`GridServicesModel`, each price a
+simulated fleet with ``annual_income_gbp(fleet_results)``. They read the word-valued
+fields' vocabularies (:class:`GridServicesBand`, :class:`DeliveryBaseline` and
+:class:`EventParticipation`), the rate bands (:data:`GRID_SERVICES_RATE_BANDS`) and the
+events configuration's windows; :func:`compute_fleet_spare_capacity_kw` and
+:func:`compute_grid_services_at_events` give the figures the events pricing books. The
+capacity-at-events model was introduced by the enhanced grid-services PRD
+(docs/prds/enhanced-grid-services-capacity-at-events.md).
 
-Key public symbols:
-
-* :class:`EventWindow` — frozen dataclass describing *when* grid-service events
-  can occur (months, weekdays, hours), with a :meth:`~EventWindow.mask` helper
-  that returns a boolean :class:`pandas.Series` selecting in-window timesteps.
-* :class:`GridServicesBand` — the one low / central / high uncertainty-band
-  vocabulary, whose :meth:`~GridServicesBand.parse` refuses any other value.
-* :class:`DeliveryBaseline` — the one operational / capacity delivery-baseline
-  vocabulary, whose :meth:`~DeliveryBaseline.parse` refuses any other value.
-* :class:`EventParticipation` — the one observed / dispatched vocabulary of the
-  fleet's part in its events, whose :meth:`~EventParticipation.parse` refuses
-  any other value.
-* :class:`GridServicesRateBand` — frozen dataclass holding per-event availability
-  and utilisation rates, and a flat rate per kW of battery discharge power per
-  year, for one uncertainty band.
-* :class:`GridServicesRateBands` — frozen container for the three canonical
-  (low / central / high) bands with a :meth:`~GridServicesRateBands.resolve`
-  helper.
-* :data:`GRID_SERVICES_RATE_BANDS` — module-level constant holding every
-  grid-services rate per band.
-* :func:`resolve_grid_services_rate_band` — convenience helper delegating to
-  the module constant.
-* :data:`DEFAULT_EVENT_WINDOWS` — default winter-weekday-16:00-19:00 schedule
-  per PRD open-Q4.
-* :class:`GridServicesEventsConfig` — frozen dataclass combining band selection,
-  event windows, aggregator share, and utilisation factor; its
-  :meth:`~GridServicesEventsConfig.annual_income_gbp` prices a simulated fleet.
-* :func:`drawn_event_days` — the seeded draw of the days of a simulated period
-  on which an event window's events fall.
-* :func:`enrolled_event_windows` — the event windows a dispatched fleet's
-  battery homes are enrolled in over a simulated period, and pricing expects
-  them to carry.
-* :data:`OPERATIONAL_BASELINE_DAYS` — how many of the most recent working days
-  with no event a dispatched fleet's operational delivery is baselined on, as
-  NESO's DFS baseline (P376 BL01) chooses them.
-* :class:`NoGridServices` — frozen pricing value under which a fleet earns no
-  grid-services income.
-* :class:`FlatGridServices` — frozen pricing value paying a flat rate per kW of
-  installed battery discharge power per year.
-* :data:`GridServicesModel` — the union of the three pricing values, each of
-  which prices a simulated fleet with ``annual_income_gbp(fleet_results)``.
-* :func:`compute_fleet_spare_capacity_kw` — per event window, the mean over
-  event days of the fleet's daily firm spare dispatchable battery capacity (kW),
-  under a named delivery baseline.
-* :class:`GridServicesAtEvents` — frozen dataclass holding the banded
-  availability + utilisation income breakdown returned by
-  :func:`compute_grid_services_at_events`.
-* :func:`compute_grid_services_at_events` — applies the banded availability +
-  utilisation pricing formula per event window, returning a
-  :class:`GridServicesAtEvents` breakdown.
+:mod:`solar_challenge.event_schedule`, the stratum below this module, says when events
+fall and draws a period's event days. docs/cost-recovery-finance-model.md §8.1 holds the
+formulas, and §4 the income formula with its rate overrides.
 """
 
 import math
@@ -546,7 +505,7 @@ def _home_event_days(
 
     Columns: first_row and last_row, the day's first and last in-window rows of
     the home's index; avail_kw, its firm spare capacity under *baseline* (kW), by
-    :func:`compute_fleet_spare_capacity_kw`'s formulas.  A home whose index the
+    docs/cost-recovery-finance-model.md §8.1's firm-capacity formulas.  A home whose index the
     window never enters has no event day: the frame is empty.
     """
     index = sim.battery_soc.index
@@ -1065,7 +1024,8 @@ def _per_home_event_days(
 ) -> tuple[_PerHomeEventDays, ...]:
     """Each of *windows*' battery homes' event days over *battery_homes* under *baseline*, in window order.
 
-    The formulas are :func:`compute_fleet_spare_capacity_kw`'s.
+    The formulas are docs/cost-recovery-finance-model.md §8.1's firm-capacity formulas, as
+    :func:`compute_fleet_spare_capacity_kw` reads them.
     """
     # A battery's SOC floor depends on its configuration alone: computed once, not per window.
     floors = [
@@ -1096,25 +1056,17 @@ def compute_fleet_spare_capacity_kw(
     required.  An event day of window *w* is a calendar date, in the home's index's
     own timezone, holding at least one of *w*'s timesteps.
 
-    **Formula** (per battery home, per event day *d* of window *w*, with
-    ``P = max_discharge_kw``, ``floor = battery_config.soc_envelope().min_soc_kwh`` and
-    ``h = w.event_hours``):
-
-    .. code-block:: text
-
-        operational:  avail(home, d) = max(0, min(P − max_{t∈d∩w} discharge(t),
-                                                  min_{t∈d∩w}(soc(t) − floor) / h))
-        capacity:     avail(home, d) = max(0, min(P, (soc(t₀) − floor) / h)),
-                      t₀ the first timestep of d in w
-        A(d)        = Σ_home avail(home, d)
-        avail(w)    = mean over w's event days d of A(d)
+    Per battery home and event day *d*, ``avail(home, d)`` is the home's firm spare
+    capacity, ``A(d)`` its sum over the homes, and a window's figure the mean of
+    ``A(d)`` over its event days: docs/cost-recovery-finance-model.md §8.1, *Firm
+    capacity per event day*, holds the formulas.
 
     *delivery_baseline* chooses the formula: ``"operational"`` counts the increment
     above the battery's own discharge, as NESO's DFS measures delivery;
     ``"capacity"`` counts the battery's whole window discharge, as NGED baselines
     domestic storage (:class:`DeliveryBaseline`).
 
-    On every event day the ``max(0, min(...))`` expression satisfies:
+    On every event day §8.1's ``max(0, min(...))`` expression satisfies:
 
     * **I1** — the capacity is ≥ 0.
     * **I2** — firmness: it is within that day's inverter headroom throughout the
@@ -1431,7 +1383,7 @@ def _priced_windows(fleet_results: "FleetResults", cfg: "GridServicesEventsConfi
 def _net_income_per_window_gbp(
     cfg: "GridServicesEventsConfig", per_window_totals: tuple[_EventDayTotals, ...]
 ) -> tuple[float, ...]:
-    """The net income *cfg* prices each window of *per_window_totals* at, booking its mean firm capacity (£ a year), in window order: :func:`compute_grid_services_at_events`' rates and formula."""
+    """The net income *cfg* prices each window of *per_window_totals* at, booking its mean firm capacity (£ a year), in window order: docs/cost-recovery-finance-model.md §4's income formula, at the rates its overrides resolve."""
     band = resolve_grid_services_rate_band(cfg.band)
 
     # Override precedence: use cfg field if explicitly set, else fall back to band.
@@ -1477,45 +1429,17 @@ def compute_grid_services_at_events(
       :func:`compute_fleet_spare_capacity_kw` under *cfg.delivery_baseline*, on
       each day the window's rows enter;
     * dispatched — the delivery metered on each of the window's drawn days, the
-      days :func:`enrolled_event_windows` enrolled the battery homes on.  Under
-      the capacity baseline, ``D(d) = Σ_home Σ_{t∈d∩w} discharge(t)·Δt / h``, or
-      ``paid(t)`` in place of ``discharge(t)`` when *cfg* declares a capacity per
-      battery home, each step capped at it less NGED's clawback
-      (docs/cost-recovery-finance-model.md §8.1); under the operational
-      baseline, ``D(d) = max(0, B(d) − N(d))``, where
-      ``N(b) = Σ_home mean_{t∈b, hour(t)∈w.hours}(grid_import − grid_export)``
-      on any simulated date *b*, and ``B(d)`` is N's mean over the days NESO's
-      DFS baseline (P376 BL01) chooses among the days with no event of any
-      window in the sixty before *d*.  For a working *d*, those are the
-      :data:`OPERATIONAL_BASELINE_DAYS` most recent working days, all of them
-      when there are five to nine, and ``B(d) = N(d)`` when there are fewer.
-      For a non-working *d*, they are the middle two, by the fleet's whole-day
-      net import, of the four most recent non-working days other than a clock
-      change, and ``B(d) = N(d)`` when there are fewer than four.  When those
-      sixty days reach before the fleet's first simulated day, the days before
-      *d* are first completed with the nearest after it.
+      days :func:`enrolled_event_windows` enrolled the battery homes on: their
+      window discharge under the capacity baseline, each step capped at a
+      declared capacity per battery home less NGED's clawback when *cfg*
+      declares one; under the operational baseline, the fall in the fleet's net
+      import below NESO's DFS baseline (P376 BL01), whose days
+      :data:`OPERATIONAL_BASELINE_DAYS` counts.
 
-    **Rate resolution** (override precedence):
-
-    .. code-block:: text
-
-        avail_rate = cfg.availability_gbp_per_kw_per_event   if not None
-                   else band.availability_gbp_per_kw_per_event
-        util_rate  = cfg.utilisation_gbp_per_mwh             if not None
-                   else band.utilisation_gbp_per_mwh
-
-    Each rate field can be overridden independently; a ``None`` field falls back
-    to the band value resolved via *cfg.band*.
-
-    **Formula** (per window *w* with firm spare capacity *avail_kW*):
-
-    .. code-block:: text
-
-        avail_income = avail * avail_rate * w.events_per_year
-        util_income  = avail * cfg.utilisation_factor * w.event_hours
-                       * (util_rate / 1000.0) * w.events_per_year
-        gross_w      = avail_income + util_income
-        net_w        = gross_w * (1.0 - cfg.aggregator_share)
+    docs/cost-recovery-finance-model.md §8.1 holds the metering formulas
+    (*Metered delivery (dispatched)* and *Declared capacity and NGED's
+    clawback*), and §4 the income formula, with the rate overrides that
+    replace the band's rates independently.
 
     The per-window income is **net** of the aggregator share.  Consumers must
     NOT re-apply ``(1 - aggregator_share)`` — see
@@ -1531,22 +1455,9 @@ def compute_grid_services_at_events(
             utilisation factor, optional rate overrides).
 
     Returns:
-        A :class:`GridServicesAtEvents` with:
-
-        - ``per_window_avail_kw`` — the capacity booked per window: firm spare
-          capacity (from :func:`compute_fleet_spare_capacity_kw`) when observed,
-          metered delivery when dispatched.
-        - ``per_window_income_gbp`` — net income per window (in window order).
-        - ``annual_income_gbp`` — sum of per-window net income.
-        - ``per_window_avail_p50_kw`` and ``per_window_avail_p90_kw`` — the
-          capacity available on at least 50% and 90% of each window's event days.
-        - ``per_window_displaced_self_use_kwh_per_event`` and
-          ``per_window_displaced_import_gbp_per_year`` — the evening self-use an
-          event displaces and its value, reported beside the income, which is
-          gross of them; both ``()``, not reported, when dispatched, since the
-          run's simulated grid import already holds what its events caused.
-        - ``per_window_battery_export_kwh_per_event`` — the battery export an
-          event's window holds, the mean over the window's event days.
+        A :class:`GridServicesAtEvents` breakdown; its Attributes say what each
+        figure is, and the displaced-self-use pair is ``()`` when dispatched
+        (§8.1 says why).
 
     Raises:
         ConfigurationError: If a battery home's battery carries other event windows
