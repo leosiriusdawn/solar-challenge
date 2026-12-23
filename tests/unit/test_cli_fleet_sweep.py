@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`fleet sweep`, on every sweep path (knob, variable and YAML), exports one CSV per point named after the swept parameter and a summary of every point, and creates no output directory when it refuses its period; on the --param path, each point simulates where its substituted location: block puts it, and a knob sweep reads each placeholder of its document at its default, refusing one without a default; a knob that edits no home is refused, as is a battery power sweep of a fleet with no battery, and the help lists the knobs it sweeps."""
+"""`fleet sweep`, on every sweep path (knob, variable and YAML), exports one CSV per point named after the swept parameter and a summary of every point, enrols the battery homes of a dispatched-events document, run with --start/--end, in the event windows of the days it simulates as `fleet run` does, and creates no output directory when it refuses its period; on the --param path, each point simulates where its substituted location: block puts it, and a knob sweep reads each placeholder of its document at its default, refusing one without a default; a knob that edits no home is refused, as is a battery power sweep of a fleet with no battery, and the help lists the knobs it sweeps."""
 
 from pathlib import Path
 
@@ -9,9 +9,12 @@ import yaml
 from typer.testing import CliRunner, Result
 
 from solar_challenge.cli.main import app
+from solar_challenge.dispatch import EventDischargeWindow
 from solar_challenge.fleet_distribution import SweepSpec
 from solar_challenge.location import Location
 from solar_challenge.weather import WeatherCache
+from tests._calendar_dates import every_date
+from tests._cli_fleet_simulator import RecordingSimulate, answering, invoke_cli
 from tests._cli_table_text import table_text
 from tests._fleet_sweep_paths import SWEEP_PATHS, SweepPath, two_home_fleet_distribution
 from tests._seeded_tmy import ClearJuneDays
@@ -361,3 +364,73 @@ def test_a_param_sweep_of_a_placeholder_in_the_location_block_simulates_each_poi
     generation_kwh = pd.read_csv(Path("out", "sweep_summary.csv")).set_index("sweep_value")["total_generation_kwh"]
     assert generation_kwh.loc[50.0] > 0
     assert generation_kwh.loc[52.0] == 0
+
+
+_DISPATCHED_EVENTS_FINANCE = {
+    "standing_charge_pence_per_day": 60.0,
+    "grid_services_model": {
+        "type": "capacity_at_events",
+        "participation": "dispatched",
+        "event_windows": [
+            {
+                "months": [11, 12, 1, 2],
+                "weekdays": [0, 1, 2, 3, 4],
+                "hours": [17, 18],
+                "events_per_year": 87,
+                "event_hours": 2.0,
+            }
+        ],
+    },
+}
+
+_DISPATCHED_EVENTS_PERIOD = {"start_date": "2024-01-01", "end_date": "2024-01-31"}
+
+# A window wholly outside the document's period.
+_WINDOW_FLAGS = ("--start", "2025-01-06", "--end", "2025-01-10")
+
+
+def _dispatched_events_fleet(capacity_kwh: object) -> dict[str, object]:
+    """A document of the two-home fleet with a battery of capacity_kwh, whose homes are enrolled in dispatched grid-services events over the January 2024 it holds as its period."""
+    return {
+        "period": _DISPATCHED_EVENTS_PERIOD,
+        "finance": _DISPATCHED_EVENTS_FINANCE,
+        "fleet_distribution": two_home_fleet_distribution(battery={"capacity_kwh": capacity_kwh}),
+    }
+
+
+def _event_windows(recorder: RecordingSimulate) -> set[tuple[EventDischargeWindow, ...]]:
+    """The event windows the battery of each home recorder was asked to simulate is enrolled in, each set of windows once."""
+    windows = set()
+    for home in recorder.homes:
+        assert home.battery_config is not None
+        windows.add(home.battery_config.event_discharge)
+    return windows
+
+
+@pytest.mark.defect("explore:20261223T230548:1")
+@pytest.mark.parametrize("path", SWEEP_PATHS)
+def test_a_dispatched_events_sweep_enrols_its_battery_homes_in_the_event_windows_of_the_days_its_flags_simulate(
+    path: SweepPath,
+) -> None:
+    """The window of the flags lies wholly outside the document's period, so a home enrolled over the period's days holds event days the sweep never simulates."""
+    Path("run.yaml").write_text(yaml.safe_dump(_dispatched_events_fleet(5.0)))
+    run_recorder = RecordingSimulate()
+    run_result = invoke_cli(["fleet", "run", "run.yaml", *_WINDOW_FLAGS], answering(run_recorder))
+
+    Path("fleet.yaml").write_text(yaml.safe_dump(_dispatched_events_fleet(path.capacity_kwh)))
+    sweep_recorder = RecordingSimulate()
+    sweep_result = invoke_cli(
+        ["fleet", "sweep", "fleet.yaml", *path.options, *_WINDOW_FLAGS], answering(sweep_recorder)
+    )
+
+    assert run_result.exit_code == 0, run_result.output
+    assert sweep_result.exit_code == 0, sweep_result.output
+    assert len(sweep_recorder.fleets) == len(path.values)
+    (bounds,) = set(sweep_recorder.bounds)
+    first, last = bounds
+    window_days = set(every_date(first.date(), last.date()))
+    sweep_windows = _event_windows(sweep_recorder)
+    event_days = {day for windows in sweep_windows for window in windows for day in window.days}
+    assert event_days
+    assert event_days <= window_days
+    assert sweep_windows == _event_windows(run_recorder)
