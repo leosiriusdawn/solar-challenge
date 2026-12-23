@@ -203,11 +203,19 @@ def test_an_answer_pvgis_gave_to_a_request_it_judged_is_no_outage(
 def test_a_pvgis_request_redirected_anywhere_is_an_outage_named_on_one_line(
     probe: ModuleType, capsys: pytest.CaptureFixture[str], endpoint: str, status: int
 ) -> None:
-    """pvlib reads whatever page a redirect leads to as the endpoint's JSON, so a redirect was not served, as when PVGIS answered 302 to the JRC's temporary-unavailability page during its maintenance."""
-    with _stand_in({endpoint: status}) as (origin, _):
+    """pvlib reads whatever page a redirect leads to as the endpoint's JSON, so a redirect was not served, as when PVGIS answered 302 to the JRC's temporary-unavailability page during its maintenance.
+
+    The probe never fetches the page the redirect points at, and its stderr
+    names where the redirect points, so a human sees where PVGIS sent the
+    request.
+    """
+    with _stand_in({endpoint: status}) as (origin, received):
         exit_status = probe.main(["pvgis", "--api-url", _pvgis_api_url_at(origin)])
 
-    assert (exit_status, capsys.readouterr().out) == (os.EX_TEMPFAIL, f"PVGIS: {endpoint}: HTTP {status}\n")
+    captured = capsys.readouterr()
+    assert (exit_status, captured.out) == (os.EX_TEMPFAIL, f"PVGIS: {endpoint}: HTTP {status}\n")
+    assert _REDIRECT_TARGET not in [request.name for request in received]
+    assert f"/{_REDIRECT_TARGET}" in captured.err
 
 
 @pytest.mark.parametrize("fault", list(_BodyFault))
