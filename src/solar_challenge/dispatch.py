@@ -774,15 +774,9 @@ class SelfConsumptionStrategy(DispatchStrategy):
     ) -> DispatchDecision:
         """Decide battery action to maximize self-consumption.
 
+        The arguments, and the bounds on the decision, are as DispatchStrategy.decide_action says.
+
         Args:
-            timestamp: Current simulation timestamp
-            generation_kw: PV generation power in kW
-            demand_kw: Demand/consumption power in kW
-            battery_soc_kwh: Current battery state of charge in kWh
-            battery_capacity_kwh: The battery's effective (SOH-derated) capacity in kWh, the
-                basis of its SOC fractions, which simulate_timestep passes as
-                Battery.effective_capacity_kwh
-            timestep_minutes: Duration of timestep in minutes
             grid_charge_ctx: Optional rate-aware grid-charging context
                 (accepted but not used in this strategy).
 
@@ -910,15 +904,9 @@ class TOUOptimizedStrategy(DispatchStrategy):
     ) -> DispatchDecision:
         """Decide battery action based on time-of-use tariff optimization.
 
+        The arguments, and the bounds on the decision, are as DispatchStrategy.decide_action says.
+
         Args:
-            timestamp: Current simulation timestamp
-            generation_kw: PV generation power in kW
-            demand_kw: Demand/consumption power in kW
-            battery_soc_kwh: Current battery state of charge in kWh
-            battery_capacity_kwh: The battery's effective (SOH-derated) capacity in kWh, the
-                basis of its SOC fractions, which simulate_timestep passes as
-                Battery.effective_capacity_kwh
-            timestep_minutes: Duration of timestep in minutes
             grid_charge_ctx: Optional rate-aware grid-charging context.  When
                 supplied, the strategy grid-charges in a cheap period by the
                 power ``compute_grid_charge_power_kw`` gives for
@@ -1036,15 +1024,9 @@ class PeakShavingStrategy(DispatchStrategy):
     ) -> DispatchDecision:
         """Decide battery action to limit grid import below threshold.
 
+        The arguments, and the bounds on the decision, are as DispatchStrategy.decide_action says.
+
         Args:
-            timestamp: Current simulation timestamp
-            generation_kw: PV generation power in kW
-            demand_kw: Demand/consumption power in kW
-            battery_soc_kwh: Current battery state of charge in kWh
-            battery_capacity_kwh: The battery's effective (SOH-derated) capacity in kWh, the
-                basis of its SOC fractions, which simulate_timestep passes as
-                Battery.effective_capacity_kwh
-            timestep_minutes: Duration of timestep in minutes
             grid_charge_ctx: Optional rate-aware grid-charging context.  When
                 supplied, the strategy grid-charges in a cheap period by the
                 power ``compute_grid_charge_power_kw`` gives for
