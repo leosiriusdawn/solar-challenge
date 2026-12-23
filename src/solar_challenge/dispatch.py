@@ -1109,7 +1109,7 @@ class PeakShavingStrategy(DispatchStrategy):
 
 
 _EVENT_HOURS: Final = Interval(0, 23)
-"""The clock hours an event window covers, as gridservices.EventWindow reads its hours."""
+"""The clock hours an event window covers, as event_schedule.EventWindow reads its hours."""
 
 
 def as_event_days(value: object, field: str) -> tuple[date, ...]:

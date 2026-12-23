@@ -27,9 +27,9 @@ from solar_challenge.dataclass_instance import DataclassInstance
 from solar_challenge.dispatch import STRATEGY_CONFIG_BY_TYPE, DispatchStrategyConfig, GridChargeConfig
 from solar_challenge.errors import ConfigurationError
 from solar_challenge.ev import CHARGER_TYPES, EVConfig
+from solar_challenge.event_schedule import EventWindow
 from solar_challenge.finance import FinanceConfig
 from solar_challenge.gridservices import (
-    EventWindow,
     FlatGridServices,
     GridServicesEventsConfig,
     GridServicesModel,

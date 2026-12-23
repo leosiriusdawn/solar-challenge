@@ -41,13 +41,12 @@ from solar_challenge.battery import Battery, BatteryConfig
 from solar_challenge.board_report import GridServicesIncome, generate_finance_report
 from solar_challenge.config import ScenarioConfig
 from solar_challenge.demand import LoadKind
+from solar_challenge.event_schedule import DEFAULT_EVENT_WINDOWS, EventWindow
 from solar_challenge.finance import BillDistribution, FinanceConfig, bill_distribution
 from solar_challenge.fleet import FleetConfig, FleetResults, FleetSimulate
 from solar_challenge.flex import FLEX_VALUE_BANDS
 from solar_challenge.gridservices import (
-    DEFAULT_EVENT_WINDOWS,
     GRID_SERVICES_RATE_BANDS,
-    EventWindow,
     GridServicesBand,
     GridServicesEventsConfig,
     NoGridServices,

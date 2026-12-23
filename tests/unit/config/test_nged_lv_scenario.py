@@ -6,7 +6,8 @@ import dataclasses
 import pytest
 
 from solar_challenge.config import ScenarioConfig, load_scenario
-from solar_challenge.gridservices import EventParticipation, GridServicesEventsConfig, drawn_event_days
+from solar_challenge.event_schedule import drawn_event_days
+from solar_challenge.gridservices import EventParticipation, GridServicesEventsConfig
 from tests._calendar_dates import every_date
 from tests._repository_paths import SCENARIOS_DIR
 

@@ -27,6 +27,7 @@ from solar_challenge.config import (
 from solar_challenge.dispatch import GridChargeConfig, TOUOptimizedStrategyConfig
 from solar_challenge.errors import ConfigurationError
 from solar_challenge.ev import EVConfig
+from solar_challenge.event_schedule import EventWindow
 from solar_challenge.finance import FinanceConfig
 from solar_challenge.fleet_distribution import (
     ComponentDistribution,
@@ -39,7 +40,7 @@ from solar_challenge.fleet_distribution import (
     WeightedDiscreteDistribution,
     parse_fleet_distribution_config,
 )
-from solar_challenge.gridservices import EventWindow, GridServicesEventsConfig
+from solar_challenge.gridservices import GridServicesEventsConfig
 from solar_challenge.heat_pump import HeatPumpConfig
 from solar_challenge.home import HomeConfig
 from solar_challenge.load import LoadConfig

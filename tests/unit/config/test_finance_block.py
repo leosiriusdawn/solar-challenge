@@ -19,11 +19,10 @@ from solar_challenge.config import (
     load_scenarios,
 )
 from solar_challenge.errors import ConfigurationError
+from solar_challenge.event_schedule import DEFAULT_EVENT_WINDOWS, EventWindow
 from solar_challenge.finance import FinanceConfig
 from solar_challenge.gridservices import (
-    DEFAULT_EVENT_WINDOWS,
     EventParticipation,
-    EventWindow,
     FlatGridServices,
     GridServicesBand,
     GridServicesEventsConfig,

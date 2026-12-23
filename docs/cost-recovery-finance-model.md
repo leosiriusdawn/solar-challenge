@@ -1037,7 +1037,7 @@ takes in its events: `"observed"`, the default, runs the fleet's own dispatch,
 or `"dispatched"`, which enrols it. A dispatched scenario's
 `ScenarioConfig.simulated_homes` gives every battery home the same event
 windows: for each window, at its position in `event_windows`, the days
-`gridservices.drawn_event_days` draws from the simulated period with
+`event_schedule.drawn_event_days` draws from the simulated period with
 `event_day_seed`. The count is `events_per_year` times the share of each
 calendar year's eligible days that the period holds, rounded half up, at least
 1 when any day is eligible and at most the eligible days. The battery

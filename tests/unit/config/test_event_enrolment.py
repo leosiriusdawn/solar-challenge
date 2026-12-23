@@ -18,16 +18,14 @@ from solar_challenge.battery import BatteryConfig
 from solar_challenge.config import ScenarioConfig
 from solar_challenge.dispatch import EventDischargeWindow
 from solar_challenge.errors import ConfigurationError
+from solar_challenge.event_schedule import DEFAULT_EVENT_WINDOWS, EventWindow, drawn_event_days
 from solar_challenge.finance import FinanceConfig
 from solar_challenge.gridservices import (
-    DEFAULT_EVENT_WINDOWS,
     EventParticipation,
-    EventWindow,
     FlatGridServices,
     GridServicesEventsConfig,
     GridServicesModel,
     NoGridServices,
-    drawn_event_days,
     enrolled_event_windows,
 )
 from solar_challenge.home import HomeConfig, simulate_home
