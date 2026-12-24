@@ -1383,7 +1383,7 @@ def _priced_windows(fleet_results: "FleetResults", cfg: "GridServicesEventsConfi
 def _net_income_per_window_gbp(
     cfg: "GridServicesEventsConfig", per_window_totals: tuple[_EventDayTotals, ...]
 ) -> tuple[float, ...]:
-    """The net income *cfg* prices each window of *per_window_totals* at, booking its mean firm capacity (£ a year), in window order: docs/cost-recovery-finance-model.md §4's income formula, at the rates its overrides resolve."""
+    """The net income *cfg* prices each window of *per_window_totals* at, booking its totals' mean (£ a year), in window order: docs/cost-recovery-finance-model.md §4's income formula, whose avail_w that mean is, at the rates its overrides resolve."""
     band = resolve_grid_services_rate_band(cfg.band)
 
     # Override precedence: use cfg field if explicitly set, else fall back to band.

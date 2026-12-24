@@ -453,9 +453,13 @@ grid_services_income(t) = M.annual_income_gbp(F_t)
   FlatGridServices(g) → g × Σ_{battery homes of F_t} max_discharge_kw
   a GridServicesEventsConfig as grid_services_model:
                       → Σ_w avail_w(F_t) × (a × N_w + u × h_w × U / 1000 × N_w) × (1 − s)
-    avail_w = compute_fleet_spare_capacity_kw(F_t, windows, delivery_baseline)[w],
-              the mean over event window w's event days of the fleet's firm
-              spare battery capacity (kW), see §8.1
+    avail_w = the kW event window w books, by the configuration's participation:
+              observed (the default): the observed fleet's firm spare battery
+                capacity, the mean over w's event days,
+                compute_fleet_spare_capacity_kw(F_t, windows, delivery_baseline)[w]
+                (§8.1, *Firm capacity per event day*)
+              dispatched: booked_w, the delivery metered from the enrolled run,
+                the mean over w's drawn days (§8.1, *Metered delivery (dispatched)*)
     a = availability rate (£/kW/event), U = utilisation rate (£/MWh): the band's,
         unless the configuration overrides them; availability_gbp_per_kw_per_event
         overrides a and utilisation_gbp_per_mwh overrides U, each independently,
