@@ -36,6 +36,7 @@ from solar_challenge.dispatch import (
 )
 from solar_challenge.errors import ConfigurationError
 from solar_challenge.ev import EVConfig
+from solar_challenge.event_schedule import EventWindow
 from solar_challenge.finance import FinanceConfig
 from solar_challenge.fleet import default_runner
 from solar_challenge.fleet_distribution import (
@@ -51,7 +52,6 @@ from solar_challenge.fleet_distribution import (
 from solar_challenge.flex import FlexibilityValueBand
 from solar_challenge.gridservices import (
     EventParticipation,
-    EventWindow,
     FlatGridServices,
     GridServicesEventsConfig,
     GridServicesRateBand,
@@ -137,7 +137,7 @@ INPUT_TYPES: Mapping[str, Callable[[], object]] = {
     "solar_challenge.gridservices.GridServicesRateBand": lambda: GridServicesRateBand(
         1.0, 2.0, flat_gbp_per_kw_per_year=3.0
     ),
-    "solar_challenge.gridservices.EventWindow": lambda: EventWindow(
+    "solar_challenge.event_schedule.EventWindow": lambda: EventWindow(
         months=(1,), weekdays=(0,), hours=(17,), events_per_year=12, event_hours=3.0
     ),
     "solar_challenge.gridservices.GridServicesEventsConfig": lambda: GridServicesEventsConfig(

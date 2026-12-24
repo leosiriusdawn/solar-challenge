@@ -116,6 +116,7 @@ Built on top of simulation results; this is the board-facing decision layer:
 - `optimize.py` — Discrete install-config sweeps ranked by cost recovery
 - `scenario_knobs.py` — the settings a sweep or a sensitivity axis varies: each a named `Knob` whose `apply` is its one pure `ScenarioConfig` edit and whose `target` declares which part of the scenario it edits (`KNOBS`), one alias table (`ALIASES`) and `knob_named`, which resolves either; above `config`, below `optimize` and the CLI
 - `flex.py` / `gridservices.py` — Flexibility value model and grid-services event-window pricing
+- `event_schedule.py` — says when grid-services events can fall (`EventWindow`, `DEFAULT_EVENT_WINDOWS`) and draws a period's event days (`drawn_event_days`), below `gridservices.py`, which prices them
 - `community.py` — Post-hoc peer-to-peer community netting over `FleetResults` (homes are not re-simulated)
 - `board_report.py` — the board's markdown reports, `finance run`'s finance report and `optimize configs`' config ranking, with one binding-label table and one formatter set
 

@@ -68,17 +68,18 @@ __all__: list[str] = [
     "resolve_seg_tariff",
     "calculate_seg_revenue",
     "SEG_PRESETS",
+    # --- event_schedule (event_schedule.py) ---
+    "EventWindow",
+    "DEFAULT_EVENT_WINDOWS",
     # --- gridservices (gridservices.py) ---
     "GridServicesRateBand",
     "GridServicesRateBands",
     "resolve_grid_services_rate_band",
-    "EventWindow",
     "GridServicesEventsConfig",
     "GridServicesAtEvents",
     "compute_fleet_spare_capacity_kw",
     "compute_grid_services_at_events",
     "GRID_SERVICES_RATE_BANDS",
-    "DEFAULT_EVENT_WINDOWS",
     "GridServicesBand",
     "NoGridServices",
     "FlatGridServices",
@@ -166,17 +167,18 @@ _SYMBOL_MODULE: dict[str, str] = {
     "resolve_seg_tariff": "seg",
     "calculate_seg_revenue": "seg",
     "SEG_PRESETS": "seg",
+    # event_schedule
+    "EventWindow": "event_schedule",
+    "DEFAULT_EVENT_WINDOWS": "event_schedule",
     # gridservices
     "GridServicesRateBand": "gridservices",
     "GridServicesRateBands": "gridservices",
     "resolve_grid_services_rate_band": "gridservices",
-    "EventWindow": "gridservices",
     "GridServicesEventsConfig": "gridservices",
     "GridServicesAtEvents": "gridservices",
     "compute_fleet_spare_capacity_kw": "gridservices",
     "compute_grid_services_at_events": "gridservices",
     "GRID_SERVICES_RATE_BANDS": "gridservices",
-    "DEFAULT_EVENT_WINDOWS": "gridservices",
     "GridServicesBand": "gridservices",
     "NoGridServices": "gridservices",
     "FlatGridServices": "gridservices",
@@ -330,17 +332,18 @@ if TYPE_CHECKING:
     from solar_challenge.seg import resolve_seg_tariff as resolve_seg_tariff
     from solar_challenge.seg import calculate_seg_revenue as calculate_seg_revenue
     from solar_challenge.seg import SEG_PRESETS as SEG_PRESETS
+    # event_schedule
+    from solar_challenge.event_schedule import EventWindow as EventWindow
+    from solar_challenge.event_schedule import DEFAULT_EVENT_WINDOWS as DEFAULT_EVENT_WINDOWS
     # gridservices
     from solar_challenge.gridservices import GridServicesRateBand as GridServicesRateBand
     from solar_challenge.gridservices import GridServicesRateBands as GridServicesRateBands
     from solar_challenge.gridservices import resolve_grid_services_rate_band as resolve_grid_services_rate_band
-    from solar_challenge.gridservices import EventWindow as EventWindow
     from solar_challenge.gridservices import GridServicesEventsConfig as GridServicesEventsConfig
     from solar_challenge.gridservices import GridServicesAtEvents as GridServicesAtEvents
     from solar_challenge.gridservices import compute_fleet_spare_capacity_kw as compute_fleet_spare_capacity_kw
     from solar_challenge.gridservices import compute_grid_services_at_events as compute_grid_services_at_events
     from solar_challenge.gridservices import GRID_SERVICES_RATE_BANDS as GRID_SERVICES_RATE_BANDS
-    from solar_challenge.gridservices import DEFAULT_EVENT_WINDOWS as DEFAULT_EVENT_WINDOWS
     from solar_challenge.gridservices import GridServicesBand as GridServicesBand
     from solar_challenge.gridservices import NoGridServices as NoGridServices
     from solar_challenge.gridservices import FlatGridServices as FlatGridServices

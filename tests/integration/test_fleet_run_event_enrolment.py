@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 
 from solar_challenge.cli.main import app
 from solar_challenge.config import load_scenario
-from solar_challenge.gridservices import EventWindow, drawn_event_days
+from solar_challenge.event_schedule import EventWindow, drawn_event_days
 from solar_challenge.weather import WeatherCache
 from tests._calendar_dates import every_date
 from tests._synthetic_weather import sunless_tmy

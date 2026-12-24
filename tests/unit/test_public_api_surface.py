@@ -133,11 +133,13 @@ FROZEN_SURFACE: dict[str, str] = {
     "resolve_seg_tariff": "(name: str) -> SEGTariff",
     "calculate_seg_revenue": "(export_kwh: float, tariff: SEGTariff) -> float",
     "SEG_PRESETS": "dict {'Octopus': SEGTariff, 'British Gas': SEGTariff, 'EDF': SEGTariff, 'E.ON': SEGTariff, 'Scottish Power': SEGTariff, 'OVO': SEGTariff}",
+    # --- event_schedule (event_schedule.py) ---
+    "EventWindow": "dataclass[eq, frozen, match_args] (months: tuple[int, ...], weekdays: tuple[int, ...], hours: tuple[int, ...], events_per_year: int, event_hours: float) -> None",
+    "DEFAULT_EVENT_WINDOWS": "tuple [EventWindow]",
     # --- gridservices (gridservices.py) ---
     "GridServicesRateBand": "dataclass[eq, frozen, match_args] (availability_gbp_per_kw_per_event: float, utilisation_gbp_per_mwh: float, provenance: str = '', flat_gbp_per_kw_per_year: float = 0.0) -> None",
     "GridServicesRateBands": "dataclass[eq, frozen, match_args] (low: GridServicesRateBand, central: GridServicesRateBand, high: GridServicesRateBand) -> None",
     "resolve_grid_services_rate_band": "(band: GridServicesBand) -> GridServicesRateBand",
-    "EventWindow": "dataclass[eq, frozen, match_args] (months: tuple[int, ...], weekdays: tuple[int, ...], hours: tuple[int, ...], events_per_year: int, event_hours: float) -> None",
     "GridServicesEventsConfig": "dataclass[eq, frozen, match_args] (band: GridServicesBand = <GridServicesBand.CENTRAL: 'central'>, event_windows: tuple[EventWindow, ...] = (EventWindow(months=(11, 12, 1, 2), weekdays=(0, 1, 2, 3, 4), hours=(16, 17, 18), events_per_year=12, event_hours=3.0),), aggregator_share: float = 0.25, utilisation_factor: float = 0.6, availability_gbp_per_kw_per_event: float | None = None, utilisation_gbp_per_mwh: float | None = None, delivery_baseline: str = 'operational', participation: EventParticipation = <EventParticipation.OBSERVED: 'observed'>, event_day_seed: int = 0, site_export_limit_kw: float | None = None, declared_kw_per_home: float | None = None, grace_factor: float | None = None, penalisation_multiplier: float | None = None) -> None",
     "GridServicesAtEvents": "dataclass[eq, frozen, match_args] (annual_income_gbp: float, per_window_avail_kw: tuple[float, ...], per_window_income_gbp: tuple[float, ...], per_window_avail_p50_kw: tuple[float, ...], per_window_avail_p90_kw: tuple[float, ...], per_window_displaced_self_use_kwh_per_event: tuple[float, ...], per_window_displaced_import_gbp_per_year: tuple[float, ...], per_window_battery_export_kwh_per_event: tuple[float, ...]) -> None",
     "compute_fleet_spare_capacity_kw": "(fleet_results: FleetResults, windows: tuple[EventWindow, ...], delivery_baseline: str = 'operational') -> tuple[float, ...]",
@@ -146,7 +148,6 @@ FROZEN_SURFACE: dict[str, str] = {
     "GridServicesBand": "LOW='low', CENTRAL='central', HIGH='high'",
     "NoGridServices": "dataclass[eq, frozen] () -> None",
     "FlatGridServices": "dataclass[eq, frozen, match_args] (income_per_kw_per_year_gbp: float) -> None",
-    "DEFAULT_EVENT_WINDOWS": "tuple [EventWindow]",
     # --- community (community.py) ---
     "CommunityConfig": "dataclass[eq, frozen] (*, community_battery: BatteryConfig | None = None, billing: CommunityBillingConfig | None = None) -> None",
     "CommunityBillingConfig": "dataclass[eq, frozen, match_args] (tariff: TariffConfig | None = None, seg_rate_pence_per_kwh: float | None = None) -> None",
@@ -409,12 +410,13 @@ FROZEN_MEMBERS: dict[str, dict[str, str]] = {
         "get_end_time": "(self) -> time",
         "matches_time": "(self, timestamp: datetime) -> bool",
     },
+    # --- event_schedule (event_schedule.py) ---
+    "EventWindow": {
+        "mask": "(self, index: DatetimeIndex) -> Series",
+    },
     # --- gridservices (gridservices.py) ---
     "GridServicesRateBands": {
         "resolve": "(self, band: GridServicesBand) -> GridServicesRateBand",
-    },
-    "EventWindow": {
-        "mask": "(self, index: DatetimeIndex) -> Series",
     },
     "GridServicesEventsConfig": {
         "annual_income_gbp": "(self, fleet_results: FleetResults) -> float",

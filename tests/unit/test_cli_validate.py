@@ -16,8 +16,8 @@ from typer.testing import CliRunner, Result
 from solar_challenge.cli.main import app
 from solar_challenge.cli.utils import console
 from solar_challenge.ev import EVConfig
+from solar_challenge.event_schedule import EventWindow
 from solar_challenge.finance import FinanceConfig
-from solar_challenge.gridservices import EventWindow
 from solar_challenge.location import Location
 from solar_challenge.pv import PVConfig
 from solar_challenge.scenario_blocks import parse_tariff_config

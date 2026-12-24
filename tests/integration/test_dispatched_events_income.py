@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from solar_challenge.config import ScenarioConfig, load_scenario
+from solar_challenge.event_schedule import EventWindow, drawn_event_days
 from solar_challenge.finance import (
     BillBreakdown,
     FinanceConfig,
@@ -30,10 +31,8 @@ from solar_challenge.finance import (
 )
 from solar_challenge.fleet import FleetConfig, FleetResults, FleetRunner, default_runner
 from solar_challenge.gridservices import (
-    EventWindow,
     GridServicesEventsConfig,
     compute_grid_services_at_events,
-    drawn_event_days,
     enrolled_event_windows,
 )
 from solar_challenge.home import SimulationResults, calculate_summary

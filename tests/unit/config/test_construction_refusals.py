@@ -11,8 +11,9 @@ from solar_challenge.community import CommunityConfig
 from solar_challenge.dispatch import GridChargeConfig, PeakShavingStrategyConfig, TOUOptimizedStrategyConfig
 from solar_challenge.errors import ConfigurationError
 from solar_challenge.ev import EVConfig
+from solar_challenge.event_schedule import EventWindow
 from solar_challenge.finance import FinanceConfig
-from solar_challenge.gridservices import EventWindow, FlatGridServices, GridServicesEventsConfig
+from solar_challenge.gridservices import FlatGridServices, GridServicesEventsConfig
 from solar_challenge.heat_pump import HeatPumpConfig
 from solar_challenge.home import HomeConfig
 from solar_challenge.load import LoadConfig

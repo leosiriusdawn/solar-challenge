@@ -5,7 +5,8 @@ The kinds are an integer too large for a float, infinity, NaN and a boolean, whi
 would read as 1.0 or 0.0. as_finite_float's own tests, in tests/unit/test_number_fields.py,
 cover its full matrix, so a field read through it needs only one value of each kind. A field
 that passes a boolean on as given, as a fleet form block's other settings do, takes
-UNUSABLE_NON_BOOLEAN_NUMBERS.
+UNUSABLE_NON_BOOLEAN_NUMBERS. NOT_FINITE_NUMBERS adds a word to UNUSABLE_NUMBERS, for a field
+that refuses each as not a finite number.
 
 Usage::
 
@@ -30,3 +31,6 @@ UNUSABLE_NON_BOOLEAN_NUMBERS = (
 
 #: One value of each kind as_finite_float refuses, a boolean included.
 UNUSABLE_NUMBERS = (*UNUSABLE_NON_BOOLEAN_NUMBERS, pytest.param(True, id="boolean"))
+
+#: UNUSABLE_NUMBERS and a word: each value a field read through as_finite_float refuses as not a finite number.
+NOT_FINITE_NUMBERS = (*UNUSABLE_NUMBERS, pytest.param("x", id="word"))
